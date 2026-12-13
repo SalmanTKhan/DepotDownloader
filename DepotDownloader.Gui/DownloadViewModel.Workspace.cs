@@ -72,7 +72,7 @@ public sealed partial class DownloadViewModel
                 CliPath = workspace.PreferredCliPath;
             MaxDownloads = workspace.DefaultWorkers.ToString(CultureInfo.InvariantCulture);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
             workspaceStore?.Dispose();
             workspaceStore = null;
@@ -104,7 +104,7 @@ public sealed partial class DownloadViewModel
         {
             workspaceStore!.Save(next);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
             WorkspaceMessage = $"Unable to save workspace ({ex.GetType().Name}). No additional job will start.";
             Status = WorkspaceMessage;
@@ -220,6 +220,7 @@ public sealed partial class DownloadViewModel
         if (Commit(workspace with { Profiles = [.. workspace.Profiles, duplicate] }))
         {
             SelectedProfile = duplicate;
+            ProfileName = duplicate.Name;
             Status = "Profile duplicated.";
         }
     }
