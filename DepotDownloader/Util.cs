@@ -81,7 +81,7 @@ namespace DepotDownloader
         }
 
         // Validate a file against Steam3 Chunk data
-        public static List<DepotManifest.ChunkData> ValidateSteam3FileChecksums(FileStream fs, DepotManifest.ChunkData[] chunkdata)
+        public static List<DepotManifest.ChunkData> ValidateSteam3FileChecksums(FileStream fs, DepotManifest.ChunkData[] chunkdata, Action<long, int> checkedChunk = null)
         {
             var neededChunks = new List<DepotManifest.ChunkData>();
 
@@ -89,7 +89,9 @@ namespace DepotDownloader
             {
                 fs.Seek((long)data.Offset, SeekOrigin.Begin);
 
-                if (AdlerHash(fs, (int)data.UncompressedLength) != data.Checksum)
+                var checksum = AdlerHash(fs, (int)data.UncompressedLength, out var bytesRead);
+                checkedChunk?.Invoke(data.UncompressedLength, bytesRead);
+                if (checksum != data.Checksum)
                 {
                     neededChunks.Add(data);
                 }
@@ -99,14 +101,17 @@ namespace DepotDownloader
         }
 
         // Returns null if the stream ends before length bytes could be read.
-        public static uint? AdlerHash(Stream stream, int length)
+        public static uint? AdlerHash(Stream stream, int length) => AdlerHash(stream, length, out _);
+
+        public static uint? AdlerHash(Stream stream, int length, out int bytesRead)
         {
             var buffer = ArrayPool<byte>.Shared.Rent(length);
 
             try
             {
                 var data = buffer.AsSpan(0, length);
-                if (stream.ReadAtLeast(data, length, throwOnEndOfStream: false) != length)
+                bytesRead = stream.ReadAtLeast(data, length, throwOnEndOfStream: false);
+                if (bytesRead != length)
                 {
                     return null;
                 }
