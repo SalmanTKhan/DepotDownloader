@@ -1017,6 +1017,22 @@ namespace DepotDownloader
                 var needed = Math.Max(0, finalized - reused);
                 var undecided = total > (ulong)finalized ? total - (ulong)finalized : 0;
 
+                FrontendProtocol.Emit("preparation", w =>
+                {
+                    w.WriteNumber("depotId", depotId);
+                    w.WriteNumber("processedBytes", processed);
+                    w.WriteNumber("totalBytes", total);
+                    w.WriteNumber("filesReady", ready);
+                    w.WriteNumber("fileCount", fileCount);
+                    w.WriteNumber("checksumBytes", scanned);
+                    w.WriteNumber("checksumBytesPerSecond", scanRate);
+                    w.WriteNumber("reusedBytes", reused);
+                    w.WriteNumber("neededBytes", needed);
+                    w.WriteNumber("undecidedBytes", undecided);
+                    w.WriteNumber("elapsedSeconds", elapsed.Elapsed.TotalSeconds);
+                    if (eta == "--") w.WriteNull("etaSeconds");
+                    else w.WriteNumber("etaSeconds", ready == fileCount ? 0 : (total - processed) / averagePrepRate);
+                });
                 var message = $"[Preparing depot {depotId}] {percent:0.0}% ({FormatBytes(processed)}/{FormatBytes(total)}) | Files {ready}/{fileCount} | Checksum read {FormatBytes(scanned)} at {FormatBytes(scanRate)}/s ({validated} files checked) | Reused {FormatBytes(reused)} | Download needed {FormatBytes(needed)} | Undecided {FormatBytes(undecided)} | Prep ETA {eta} | Elapsed {FormatDuration(elapsed.Elapsed)}";
                 display.Show(message, [
                     $"Preparing depot {depotId} {ProgressBar(percent, 20)} {percent:0.0}% {FormatBytes(processed)}/{FormatBytes(total)}",
@@ -1085,6 +1101,43 @@ namespace DepotDownloader
                 if (active.Length > 3)
                     details += $" | +{active.Length - 3} more";
 
+                FrontendProtocol.Emit("progress", w =>
+                {
+                    w.WriteNumber("depotId", depotId);
+                    w.WriteNumber("completedBytes", done);
+                    w.WriteNumber("totalBytes", total);
+                    w.WriteNumber("appCompletedBytes", appDone);
+                    w.WriteNumber("appTotalBytes", appTotal);
+                    w.WriteNumber("cdnBytesPerSecond", networkRate);
+                    w.WriteNumber("writeBytesPerSecond", writeRate);
+                    w.WriteNumber("averageCdnBytesPerSecond", averageNetwork);
+                    w.WriteNumber("peakCdnBytesPerSecond", peakNetworkRate);
+                    w.WriteNumber("reusedBytes", reused);
+                    w.WriteNumber("elapsedSeconds", elapsed.Elapsed.TotalSeconds);
+                    if (eta == "--") w.WriteNull("etaSeconds");
+                    else w.WriteNumber("etaSeconds", remaining == 0 ? 0 : remaining / writeRate);
+                    w.WriteNumber("filesCompleted", complete);
+                    w.WriteNumber("fileCount", fileCount);
+                    w.WriteNumber("chunksCompleted", chunks);
+                    w.WriteNumber("chunkCount", chunkCount);
+                    w.WriteNumber("activeChunks", inFlight);
+                    w.WriteNumber("maxDownloads", Config.MaxDownloads);
+                    w.WriteNumber("retries", retries);
+                    w.WriteNumber("errors", errors);
+                    w.WriteNumber("timeouts", timeouts);
+                    w.WriteNumber("authRetries", auth);
+                    w.WriteNumber("waitingRetries", waiting);
+                    w.WriteStartArray("activeFiles");
+                    foreach (var entry in active.Take(20))
+                    {
+                        w.WriteStartObject();
+                        w.WriteString("path", entry.Value.FileName);
+                        w.WriteNumber("completedBytes", Math.Max(0, Interlocked.Read(ref entry.Key.bytesCompleted)));
+                        w.WriteNumber("totalBytes", entry.Value.TotalSize);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                });
                 var plain = $"[Depot {depotId}] {Percent(done, total):0.0}% ({FormatBytes(done)}/{FormatBytes(total)}) | App {Percent(appDone, appTotal):0.0}% | CDN {FormatBytes(networkRate)}/s | Written {FormatBytes(writeRate)}/s | Avg CDN {FormatBytes(averageNetwork)}/s | Peak CDN {(hasRateSample ? FormatBytes(peakNetworkRate) + "/s" : "--")} | Depot ETA {eta}{status} | Elapsed {FormatDuration(Stopwatch.GetElapsedTime(start, now))} | Reused {FormatBytes(reused)} | Files {complete}/{fileCount} | Chunks {chunks}/{chunkCount} ({inFlight} active) | Retries {retries} | Errors {errors} (timeouts {timeouts}) | Auth retries {auth} | Waiting {waiting} | HTTP {http} | Total depot elapsed {FormatDuration(elapsed.Elapsed)} | {details}";
                 if (recentRetry != null)
                     plain += $" | Last retry: {recentRetry}";
@@ -1114,7 +1167,8 @@ namespace DepotDownloader
 
             await cdnPool.UpdateServerList();
 
-            using var cts = new CancellationTokenSource();
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(FrontendProtocol.Token);
+            cts.Token.ThrowIfCancellationRequested();
             var downloadCounter = new GlobalDownloadCounter();
             var elapsed = Stopwatch.StartNew();
 
@@ -1193,12 +1247,39 @@ namespace DepotDownloader
             Console.WriteLine("  Retries: {0} | Errors: {1} | Timeouts: {2} | Auth retries: {3}",
                 diagnostics.retries, diagnostics.errors, diagnostics.timeouts, diagnostics.authRetries);
             Console.WriteLine("  HTTP errors by status: {0}", diagnostics.HttpSummary());
+            FrontendProtocol.Emit("summary", w =>
+            {
+                w.WriteNumber("totalBytes", downloadCounter.plannedInstallSize);
+                w.WriteNumber("compressedBytes", downloadCounter.totalBytesCompressed);
+                w.WriteNumber("writtenBytes", downloadCounter.totalBytesUncompressed);
+                w.WriteNumber("reusedBytes", reused);
+                w.WriteNumber("filesCompleted", downloadCounter.totalFiles);
+                w.WriteNumber("chunksCompleted", downloadCounter.totalChunks);
+                w.WriteNumber("elapsedSeconds", elapsed.Elapsed.TotalSeconds);
+                w.WriteNumber("preparationSeconds", downloadCounter.preparationSeconds);
+                w.WriteNumber("transferSeconds", networkSeconds);
+                w.WriteNumber("retries", diagnostics.retries);
+                w.WriteNumber("errors", diagnostics.errors);
+                w.WriteNumber("timeouts", diagnostics.timeouts);
+                w.WriteNumber("authRetries", diagnostics.authRetries);
+                w.WriteStartObject("httpErrors");
+                foreach (var pair in diagnostics.httpErrors)
+                    w.WriteNumber(pair.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), pair.Value);
+                w.WriteEndObject();
+            });
         }
 
         private static async Task<DepotFilesData> ProcessDepotManifestAndFiles(CancellationTokenSource cts, DepotDownloadInfo depot, GlobalDownloadCounter downloadCounter, DepotConfigStore store, bool trackInstalledManifest)
         {
             var depotCounter = new DepotDownloadCounter();
 
+            cts.Token.ThrowIfCancellationRequested();
+            FrontendProtocol.Emit("depot_manifest", w =>
+            {
+                w.WriteNumber("depotId", depot.DepotId);
+                w.WriteString("manifestId", depot.ManifestId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                w.WriteString("directory", depot.InstallDir);
+            });
             Console.WriteLine("Processing depot {0}", depot.DepotId);
 
             DepotManifest oldManifest = null;
@@ -1429,6 +1510,14 @@ namespace DepotDownloader
             var depot = depotFilesData.depotDownloadInfo;
             var depotCounter = depotFilesData.depotCounter;
 
+            cts.Token.ThrowIfCancellationRequested();
+            FrontendProtocol.Emit("depot_started", w =>
+            {
+                w.WriteNumber("depotId", depot.DepotId);
+                w.WriteString("manifestId", depot.ManifestId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                w.WriteString("directory", depot.InstallDir);
+                w.WriteNumber("totalBytes", depotCounter.completeDownloadSize);
+            });
             Console.WriteLine("Downloading depot {0}", depot.DepotId);
 
             var files = depotFilesData.filteredFiles.Where(f => !f.Flags.HasFlag(EDepotFileFlag.Directory)).ToArray();
@@ -1494,6 +1583,7 @@ namespace DepotDownloader
 
             depotCounter.diagnostics.AddTo(downloadCounter.diagnostics);
 
+            cts.Token.ThrowIfCancellationRequested();
             // Check for deleted files if updating the depot.
             if (depotFilesData.previousManifest != null)
             {
@@ -1520,6 +1610,14 @@ namespace DepotDownloader
                 depotFilesData.configStore.Save();
             }
 
+            FrontendProtocol.Emit("depot_completed", w =>
+            {
+                w.WriteNumber("depotId", depot.DepotId);
+                w.WriteString("manifestId", depot.ManifestId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                w.WriteNumber("compressedBytes", depotCounter.depotBytesCompressed);
+                w.WriteNumber("writtenBytes", depotCounter.depotBytesUncompressed);
+                w.WriteNumber("totalBytes", depotCounter.completeDownloadSize);
+            });
             Console.WriteLine("Depot {0} - Downloaded {1} ({2} uncompressed)", depot.DepotId,
                 FormatBytes(depotCounter.depotBytesCompressed), FormatBytes(depotCounter.depotBytesUncompressed));
         }
@@ -1620,6 +1718,7 @@ namespace DepotDownloader
 
                                 var checksum = Util.AdlerHash(fsOld, (int)match.OldChunk.UncompressedLength, out var bytesRead);
                                 preparation.Checked(match.NewChunk.UncompressedLength, bytesRead);
+                                cts.Token.ThrowIfCancellationRequested();
                                 if (checksum != match.OldChunk.Checksum)
                                 {
                                     neededChunks.Add(match.NewChunk);
@@ -1682,7 +1781,11 @@ namespace DepotDownloader
 
                     if (logPreparation)
                         Console.WriteLine("Validating {0}", fileFinalPath);
-                    neededChunks = Util.ValidateSteam3FileChecksums(fs, [.. file.Chunks.OrderBy(x => x.Offset)], preparation.Checked);
+                    neededChunks = Util.ValidateSteam3FileChecksums(fs, [.. file.Chunks.OrderBy(x => x.Offset)], (bytes, bytesRead) =>
+                    {
+                        preparation.Checked(bytes, bytesRead);
+                        cts.Token.ThrowIfCancellationRequested();
+                    });
                 }
 
                 if (neededChunks.Count == 0)
@@ -1857,6 +1960,13 @@ namespace DepotDownloader
                         cts.Token.ThrowIfCancellationRequested();
                         Interlocked.Increment(ref depotDownloadCounter.diagnostics.retries);
                         progress.BeginRetry($"{backoff.DelaySeconds:F2}s backoff - {retryReason}");
+                        FrontendProtocol.Emit("retry", w =>
+                        {
+                            w.WriteNumber("depotId", depot.DepotId);
+                            w.WriteString("path", file.FileName);
+                            w.WriteNumber("delaySeconds", backoff.DelaySeconds);
+                            w.WriteNumber("retryCount", Interlocked.Read(ref depotDownloadCounter.diagnostics.retries));
+                        });
                         try
                         {
                             await backoff.DelayAsync(cts.Token, !compactRetry).ConfigureAwait(false);
