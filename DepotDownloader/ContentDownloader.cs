@@ -1290,6 +1290,18 @@ namespace DepotDownloader
                 w.WriteNumber("elapsedSeconds", elapsed.Elapsed.TotalSeconds);
                 w.WriteNumber("preparationSeconds", downloadCounter.preparationSeconds);
                 w.WriteNumber("transferSeconds", networkSeconds);
+                w.WriteNumber("checksumBytes", downloadCounter.validationBytes);
+                w.WriteNumber("validatedFiles", downloadCounter.validatedFiles);
+                if (downloadCounter.hasRateSample)
+                {
+                    w.WriteNumber("peakCdnBytesPerSecond", downloadCounter.peakNetworkRate);
+                    w.WriteNumber("peakWriteBytesPerSecond", downloadCounter.peakWriteRate);
+                }
+                else
+                {
+                    w.WriteNull("peakCdnBytesPerSecond");
+                    w.WriteNull("peakWriteBytesPerSecond");
+                }
                 w.WriteNumber("retries", diagnostics.retries);
                 w.WriteNumber("errors", diagnostics.errors);
                 w.WriteNumber("timeouts", diagnostics.timeouts);
