@@ -144,6 +144,7 @@ Parameter               | Description
 `-manifest-only`        | downloads a human readable manifest for any depots that would be downloaded.
 `-cellid <#>`           | the overridden CellID of the content server to download from.
 `-max-downloads <#>`    | maximum number of chunks to download concurrently. (default: 8).
+`-progress-interval <#>` | seconds between live progress reports (default: 5; 0 disables). Reports file preparation, depot/app completion, CDN payload rate, uncompressed write rate, estimated depot time remaining, and active file progress. Rates are based on completed chunks and ETA is unavailable when no bytes are completed in the sampling interval.
 `-use-lancache`         | forces downloads over the local network via a Lancache instance.
 
 #### Other
