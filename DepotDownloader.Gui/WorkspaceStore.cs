@@ -26,6 +26,7 @@ public sealed record QueueJob(Guid Id, string Name, DownloadRequest Request, Que
 
 internal sealed record WorkspaceState
 {
+    public WorkspaceState() { }
     public int Version { get; init; } = 1;
     public string PreferredCliPath { get; init; } = "";
     public int DefaultWorkers { get; init; } = 8;
@@ -55,6 +56,7 @@ internal sealed class WorkspaceStore : IDisposable
     private static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
+        IgnoreReadOnlyProperties = true,
         Converters = { new JsonStringEnumConverter(allowIntegerValues: false) }
     };
     private readonly string path;
