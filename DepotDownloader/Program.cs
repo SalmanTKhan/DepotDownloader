@@ -196,6 +196,11 @@ namespace DepotDownloader
             }
 
             ContentDownloader.Config.MaxDownloads = GetParameter(args, "-max-downloads", 8);
+            if (ContentDownloader.Config.MaxDownloads <= 0)
+            {
+                Console.WriteLine("Error: -max-downloads must be positive.");
+                return 1;
+            }
             ContentDownloader.Config.ProgressIntervalSeconds = GetParameter(args, "-progress-interval", 5);
             ContentDownloader.Config.PlainProgress = HasParameter(args, "-plain-progress") || FrontendProtocol.Enabled;
             if (ContentDownloader.Config.ProgressIntervalSeconds < 0 || ContentDownloader.Config.ProgressIntervalSeconds > 3600)
