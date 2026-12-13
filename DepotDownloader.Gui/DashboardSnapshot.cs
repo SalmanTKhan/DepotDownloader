@@ -54,6 +54,11 @@ public sealed record DashboardSnapshot
     public IReadOnlyList<ActiveDownloadFile> ActiveFiles { get; init; } = [];
 
     public bool IsPreparing => Phase == "Preparing";
+    public bool ShowDepot => DepotId != 0 && !HasSummary;
+    public bool ShowTransfer => ShowDepot && !IsPreparing;
+    public string ChartScale => Samples.Count == 0 ? "Waiting for transfer samples" :
+        $"Scale: 0 – {Rate(Math.Max(1, Samples.Max(s => Math.Max(s.Cdn, s.Write))))} · last 120s";
+    public string RemainingLabel => IsPreparing ? "Known download bytes" : "Remaining bytes";
     public string DepotLabel => DepotId == 0 ? "No active depot" : $"Depot {DepotId} · Manifest {ManifestId}";
     public double DepotPercent => Percentage(Done, Total);
     public double AppPercent => Percentage(AppDone, AppTotal);
