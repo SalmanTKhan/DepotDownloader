@@ -6,6 +6,7 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -723,11 +724,13 @@ namespace DepotDownloader
             public FileStream fileStream;
             public SemaphoreSlim fileLock;
             public int chunksToDownload;
+            public long bytesCompleted;
         }
 
         private class GlobalDownloadCounter
         {
             public ulong completeDownloadSize;
+            public ulong plannedInstallSize;
             public ulong totalBytesCompressed;
             public ulong totalBytesUncompressed;
         }
@@ -738,6 +741,136 @@ namespace DepotDownloader
             public ulong sizeDownloaded;
             public ulong depotBytesCompressed;
             public ulong depotBytesUncompressed;
+        }
+
+        // Periodic plain-text snapshots keep logs usable in terminals and redirected output.
+        private sealed class DownloadProgress(uint depotId, int fileCount, GlobalDownloadCounter global, DepotDownloadCounter depot)
+        {
+            private readonly ConcurrentDictionary<FileStreamData, DepotManifest.FileData> activeFiles = new();
+            private readonly Stopwatch elapsed = Stopwatch.StartNew();
+            private int preparedFiles;
+            private int completedFiles;
+            private long downloadStarted;
+            private ulong previousCompressed;
+            private ulong previousUncompressed;
+            private long previousSample;
+
+            public void Prepared(bool complete)
+            {
+                Interlocked.Increment(ref preparedFiles);
+                if (complete)
+                    Interlocked.Increment(ref completedFiles);
+            }
+
+            public void StartDownloading()
+            {
+                Volatile.Write(ref downloadStarted, Stopwatch.GetTimestamp());
+            }
+
+            public void StartChunk(FileStreamData state, DepotManifest.FileData file)
+            {
+                if (Config.ProgressIntervalSeconds > 0)
+                    activeFiles.TryAdd(state, file);
+            }
+
+            public void ChunkWritten(FileStreamData state, int written)
+            {
+                Interlocked.Add(ref state.bytesCompleted, written);
+            }
+
+            public void CompleteFile(FileStreamData state)
+            {
+                activeFiles.TryRemove(state, out _);
+                Interlocked.Increment(ref completedFiles);
+            }
+
+            public async Task RunAsync(CancellationToken cancellationToken)
+            {
+                if (Config.ProgressIntervalSeconds == 0 || fileCount == 0)
+                    return;
+
+                using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Config.ProgressIntervalSeconds));
+                try
+                {
+                    while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+                        Report();
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    // Normal shutdown; the caller awaits the reporter before printing the final summary.
+                }
+            }
+
+            private static string FormatBytes(double bytes)
+            {
+                string[] units = ["B", "KiB", "MiB", "GiB", "TiB"];
+                var unit = 0;
+                while (bytes >= 1024 && unit < units.Length - 1)
+                {
+                    bytes /= 1024;
+                    unit++;
+                }
+                return $"{bytes:0.00} {units[unit]}";
+            }
+
+            private static double Percent(ulong done, ulong total) => total == 0 ? 100 : Math.Min(100, done * 100.0 / total);
+
+            private static string FormatDuration(TimeSpan duration) =>
+                duration.TotalDays >= 1 ? duration.ToString(@"d\.hh\:mm\:ss") : duration.ToString(@"hh\:mm\:ss");
+
+            private void Report()
+            {
+                var start = Volatile.Read(ref downloadStarted);
+                if (start == 0)
+                {
+                    Console.WriteLine("[Preparing depot {0}] {1}/{2} files ready | elapsed {3}",
+                        depotId, Volatile.Read(ref preparedFiles), fileCount, FormatDuration(elapsed.Elapsed));
+                    return;
+                }
+
+                ulong done, total, compressed, uncompressed;
+                lock (depot)
+                {
+                    done = depot.sizeDownloaded;
+                    total = depot.completeDownloadSize;
+                    compressed = depot.depotBytesCompressed;
+                    uncompressed = depot.depotBytesUncompressed;
+                }
+
+                ulong appTotal, appDone;
+                lock (global)
+                {
+                    appTotal = global.plannedInstallSize;
+                    appDone = appTotal - global.completeDownloadSize + global.totalBytesUncompressed;
+                }
+
+                var now = Stopwatch.GetTimestamp();
+                var seconds = Math.Max(0.001, Stopwatch.GetElapsedTime(previousSample == 0 ? start : previousSample, now).TotalSeconds);
+                var networkRate = (compressed - previousCompressed) / seconds;
+                var writeRate = (uncompressed - previousUncompressed) / seconds;
+                previousCompressed = compressed;
+                previousUncompressed = uncompressed;
+                previousSample = now;
+                var remaining = total > done ? total - done : 0;
+                var etaSeconds = writeRate > 0 ? remaining / writeRate : double.PositiveInfinity;
+                var eta = remaining == 0 ? "00:00:00" :
+                    etaSeconds <= TimeSpan.MaxValue.TotalSeconds - 1 ? FormatDuration(TimeSpan.FromSeconds(etaSeconds)) : "--";
+
+                var active = activeFiles.ToArray();
+                var current = active.Take(3).Select(entry =>
+                {
+                    var bytes = (ulong)Math.Max(0, Interlocked.Read(ref entry.Key.bytesCompleted));
+                    return $"{entry.Value.FileName} {Percent(bytes, entry.Value.TotalSize):0.0}% ({FormatBytes(bytes)}/{FormatBytes(entry.Value.TotalSize)})";
+                });
+                var details = active.Length == 0 ? "waiting for chunks" : string.Join(" | ", current);
+                if (active.Length > 3)
+                    details += $" | +{active.Length - 3} more";
+
+                Console.WriteLine("[Depot {0}] {1:0.0}% ({2}/{3}) | App {4:0.0}% | CDN {5}/s | Written {6}/s | Depot ETA {7} | Elapsed {8} | Files {9}/{10} | {11}",
+                    depotId, Percent(done, total), FormatBytes(done), FormatBytes(total), Percent(appDone, appTotal),
+                    FormatBytes(networkRate), FormatBytes(writeRate), eta, FormatDuration(Stopwatch.GetElapsedTime(start, now)),
+                    Volatile.Read(ref completedFiles), fileCount, details);
+            }
         }
 
         private static async Task DownloadSteam3Async(List<DepotDownloadInfo> depots)
@@ -788,6 +921,8 @@ namespace DepotDownloader
                 }
                 groups.Add((depotsToDownload, allFileNames));
             }
+
+            downloadCounter.plannedInstallSize = downloadCounter.completeDownloadSize;
 
             foreach (var (files, names) in groups)
             {
@@ -1049,19 +1184,32 @@ namespace DepotDownloader
                 CancellationToken = cts.Token
             };
 
-            await Parallel.ForEachAsync(files, parallelOptions, async (file, cancellationToken) =>
+            var progress = new DownloadProgress(depot.DepotId, files.Length, downloadCounter, depotCounter);
+            using var progressCancellation = new CancellationTokenSource();
+            var progressTask = progress.RunAsync(progressCancellation.Token);
+            try
             {
-                await Task.Yield();
-                DownloadSteam3AsyncDepotFile(cts, downloadCounter, depotFilesData, previousFiles, file, networkChunkQueue);
-            });
+                await Parallel.ForEachAsync(files, parallelOptions, async (file, cancellationToken) =>
+                {
+                    await Task.Yield();
+                    var complete = DownloadSteam3AsyncDepotFile(cts, downloadCounter, depotFilesData, previousFiles, file, networkChunkQueue);
+                    progress.Prepared(complete);
+                });
 
-            await Parallel.ForEachAsync(networkChunkQueue, parallelOptions, async (q, cancellationToken) =>
+                progress.StartDownloading();
+                await Parallel.ForEachAsync(networkChunkQueue, parallelOptions, async (q, cancellationToken) =>
+                {
+                    await DownloadSteam3AsyncDepotFileChunk(
+                        cts, downloadCounter, depotFilesData,
+                        q.fileData, q.fileStreamData, q.chunk, progress
+                    );
+                });
+            }
+            finally
             {
-                await DownloadSteam3AsyncDepotFileChunk(
-                    cts, downloadCounter, depotFilesData,
-                    q.fileData, q.fileStreamData, q.chunk
-                );
-            });
+                await progressCancellation.CancelAsync().ConfigureAwait(false);
+                await progressTask.ConfigureAwait(false);
+            }
 
             // Check for deleted files if updating the depot.
             if (depotFilesData.previousManifest != null)
@@ -1092,7 +1240,7 @@ namespace DepotDownloader
             Console.WriteLine("Depot {0} - Downloaded {1} bytes ({2} bytes uncompressed)", depot.DepotId, depotCounter.depotBytesCompressed, depotCounter.depotBytesUncompressed);
         }
 
-        private static void DownloadSteam3AsyncDepotFile(
+        private static bool DownloadSteam3AsyncDepotFile(
             CancellationTokenSource cts,
             GlobalDownloadCounter downloadCounter,
             DepotFilesData depotFilesData,
@@ -1252,7 +1400,9 @@ namespace DepotDownloader
                     lock (depotDownloadCounter)
                     {
                         depotDownloadCounter.sizeDownloaded += file.TotalSize;
-                        Console.WriteLine("{0,6:#00.00}% {1}", (depotDownloadCounter.sizeDownloaded / (float)depotDownloadCounter.completeDownloadSize) * 100.0f, fileFinalPath);
+                        var percent = depotDownloadCounter.completeDownloadSize == 0 ? 100.0 :
+                            depotDownloadCounter.sizeDownloaded * 100.0 / depotDownloadCounter.completeDownloadSize;
+                        Console.WriteLine("{0,6:#00.00}% {1}", percent, fileFinalPath);
                     }
 
                     lock (downloadCounter)
@@ -1260,7 +1410,7 @@ namespace DepotDownloader
                         downloadCounter.completeDownloadSize -= file.TotalSize;
                     }
 
-                    return;
+                    return true;
                 }
 
                 var sizeOnDisk = (file.TotalSize - (ulong)neededChunks.Select(x => (long)x.UncompressedLength).Sum());
@@ -1285,17 +1435,23 @@ namespace DepotDownloader
                 PlatformUtilities.SetExecutable(fileFinalPath, false);
             }
 
+            if (neededChunks.Count == 0)
+                return true;
+
             var fileStreamData = new FileStreamData
             {
                 fileStream = null,
                 fileLock = new SemaphoreSlim(1),
-                chunksToDownload = neededChunks.Count
+                chunksToDownload = neededChunks.Count,
+                bytesCompleted = (long)file.TotalSize - neededChunks.Sum(chunk => (long)chunk.UncompressedLength)
             };
 
             foreach (var chunk in neededChunks)
             {
                 networkChunkQueue.Enqueue((fileStreamData, file, chunk));
             }
+
+            return false;
         }
 
         private static async Task DownloadSteam3AsyncDepotFileChunk(
@@ -1304,9 +1460,11 @@ namespace DepotDownloader
             DepotFilesData depotFilesData,
             DepotManifest.FileData file,
             FileStreamData fileStreamData,
-            DepotManifest.ChunkData chunk)
+            DepotManifest.ChunkData chunk,
+            DownloadProgress progress)
         {
             cts.Token.ThrowIfCancellationRequested();
+            progress.StartChunk(fileStreamData, file);
 
             var depot = depotFilesData.depotDownloadInfo;
             var depotDownloadCounter = depotFilesData.depotCounter;
@@ -1429,18 +1587,11 @@ namespace DepotDownloader
                 ArrayPool<byte>.Shared.Return(chunkBuffer);
             }
 
-            var remainingChunks = Interlocked.Decrement(ref fileStreamData.chunksToDownload);
-            if (remainingChunks == 0)
-            {
-                fileStreamData.fileStream?.Dispose();
-                fileStreamData.fileLock.Dispose();
-            }
+            progress.ChunkWritten(fileStreamData, written);
 
-            ulong sizeDownloaded = 0;
             lock (depotDownloadCounter)
             {
-                sizeDownloaded = depotDownloadCounter.sizeDownloaded + (ulong)written;
-                depotDownloadCounter.sizeDownloaded = sizeDownloaded;
+                depotDownloadCounter.sizeDownloaded += (ulong)written;
                 depotDownloadCounter.depotBytesCompressed += chunk.CompressedLength;
                 depotDownloadCounter.depotBytesUncompressed += chunk.UncompressedLength;
             }
@@ -1453,10 +1604,19 @@ namespace DepotDownloader
                 Ansi.Progress(downloadCounter.totalBytesUncompressed, downloadCounter.completeDownloadSize);
             }
 
+            var remainingChunks = Interlocked.Decrement(ref fileStreamData.chunksToDownload);
             if (remainingChunks == 0)
             {
+                fileStreamData.fileStream?.Dispose();
+                fileStreamData.fileLock.Dispose();
+                progress.CompleteFile(fileStreamData);
                 var fileFinalPath = Path.Combine(depot.InstallDir, file.FileName);
-                Console.WriteLine("{0,6:#00.00}% {1}", (sizeDownloaded / (float)depotDownloadCounter.completeDownloadSize) * 100.0f, fileFinalPath);
+                lock (depotDownloadCounter)
+                {
+                    var percent = depotDownloadCounter.completeDownloadSize == 0 ? 100.0 :
+                        depotDownloadCounter.sizeDownloaded * 100.0 / depotDownloadCounter.completeDownloadSize;
+                    Console.WriteLine("{0,6:#00.00}% {1}", percent, fileFinalPath);
+                }
             }
         }
 
