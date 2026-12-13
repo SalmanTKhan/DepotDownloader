@@ -81,13 +81,13 @@
           <StackPanel Spacing="10">
             <TextBlock Text="Current job" Classes="section"/>
             <TextBlock Text="{Binding AuthMessage}" IsVisible="{Binding ShowAuthMessage}" TextWrapping="Wrap"/>
-            <Border IsVisible="{Binding HasQr}" Background="White" Padding="12" CornerRadius="6" HorizontalAlignment="Center">
+            <Border x:Name="QrPanel" IsVisible="{Binding HasQr}" Background="White" Padding="12" CornerRadius="6" HorizontalAlignment="Center">
               <Image Source="{Binding QrImage}" Width="248" Height="248" Stretch="Uniform"/>
             </Border>
-            <Border IsVisible="{Binding HasPrompt}" BorderThickness="1" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" Padding="12" CornerRadius="6">
+            <Border x:Name="AuthPromptPanel" IsVisible="{Binding HasPrompt}" BorderThickness="1" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" Padding="12" CornerRadius="6">
               <StackPanel Spacing="8">
                 <TextBlock Text="{Binding PromptMessage}" TextWrapping="Wrap" FontWeight="SemiBold"/>
-                <TextBox x:Name="SecretInput" PasswordChar="●" Watermark="Password or Steam Guard code"
+                <TextBox x:Name="SecretInput" PasswordChar="●" IsUndoEnabled="False" Watermark="Password or Steam Guard code"
                          IsEnabled="{Binding CanRespond}" KeyDown="SecretKeyDown"/>
                 <Button Content="Submit" Classes="accent" IsEnabled="{Binding CanRespond}" Click="SubmitSecret"/>
               </StackPanel>
