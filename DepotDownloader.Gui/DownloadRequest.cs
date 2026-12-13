@@ -2,10 +2,13 @@ using System.Globalization;
 
 namespace DepotDownloader.Gui;
 
-// A job contains no credentials. Every argument is passed as a separate token.
+internal enum LoginMode { Anonymous, Account, Qr }
+
+// A job contains no password, token, or authentication code. Every argument is a separate token.
 internal sealed record DownloadRequest(
     string CliPath, uint AppId, uint? DepotId, ulong? ManifestId,
-    string Directory, string Branch, int MaxDownloads, bool Validate, bool ManifestOnly, bool ListBuilds)
+    string Directory, string Branch, int MaxDownloads, bool Validate, bool ManifestOnly, bool ListBuilds,
+    LoginMode Login = LoginMode.Anonymous, string Username = "", bool RememberSession = false)
 {
     public IReadOnlyList<string> Arguments()
     {
@@ -15,6 +18,12 @@ internal sealed record DownloadRequest(
         if (ManifestId is ulong manifest)
             args.AddRange(["-manifest", manifest.ToString(CultureInfo.InvariantCulture)]);
         args.AddRange(["-branch", Branch]);
+        if (Login == LoginMode.Account)
+            args.AddRange(["-username", Username]);
+        else if (Login == LoginMode.Qr)
+            args.Add("-qr");
+        if (Login != LoginMode.Anonymous && RememberSession)
+            args.Add("-remember-password");
         if (ListBuilds)
         {
             args.Add("-list-builds");
