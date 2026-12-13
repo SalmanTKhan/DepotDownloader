@@ -156,6 +156,7 @@ namespace DepotDownloader
 
             ContentDownloader.Config.MaxDownloads = GetParameter(args, "-max-downloads", 8);
             ContentDownloader.Config.ProgressIntervalSeconds = GetParameter(args, "-progress-interval", 5);
+            ContentDownloader.Config.PlainProgress = HasParameter(args, "-plain-progress");
             if (ContentDownloader.Config.ProgressIntervalSeconds < 0 || ContentDownloader.Config.ProgressIntervalSeconds > 3600)
             {
                 Console.WriteLine("Error: -progress-interval must be between 0 and 3600 seconds.");
@@ -653,6 +654,7 @@ namespace DepotDownloader
             Console.WriteLine("  -cellid <#>              - the overridden CellID of the content server to download from.");
             Console.WriteLine("  -max-downloads <#>       - maximum number of chunks to download concurrently. (default: 8).");
             Console.WriteLine("  -progress-interval <#>   - live progress interval in seconds (default: 5, 0 disables).");
+            Console.WriteLine("  -plain-progress          - use periodic text logs instead of the interactive progress panel.");
             Console.WriteLine("  -loginid <#>             - a unique 32-bit integer Steam LogonID in decimal, required if running multiple instances of DepotDownloader concurrently.");
             Console.WriteLine("  -use-lancache            - forces downloads over the local network via a Lancache instance.");
             Console.WriteLine();
