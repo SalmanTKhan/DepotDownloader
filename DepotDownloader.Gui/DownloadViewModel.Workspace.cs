@@ -276,6 +276,7 @@ public sealed partial class DownloadViewModel
         if (!CanMoveJob || direction is not (-1 or 1)) return;
         var jobs = workspace.Jobs.ToArray();
         var index = Array.FindIndex(jobs, j => j.Id == SelectedJob!.Id);
+        if (index < 0) return;
         for (var other = index + direction; other >= 0 && other < jobs.Length; other += direction)
         {
             if (jobs[other].Status != QueueStatus.Pending) continue;
