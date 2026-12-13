@@ -13,6 +13,8 @@ namespace DepotDownloader
         /// <inheritdoc />
         public Task<string> GetDeviceCodeAsync(bool previousCodeWasIncorrect)
         {
+            if (FrontendProtocol.Enabled)
+                return FrontendProtocol.RequestAsync("device_code", "Enter the Steam Guard authenticator code.", previousCodeWasIncorrect);
             if (previousCodeWasIncorrect)
             {
                 Console.Error.WriteLine("The previous 2-factor auth code you have provided is incorrect.");
@@ -38,6 +40,8 @@ namespace DepotDownloader
         /// <inheritdoc />
         public Task<string> GetEmailCodeAsync(string email, bool previousCodeWasIncorrect)
         {
+            if (FrontendProtocol.Enabled)
+                return FrontendProtocol.RequestAsync("email_code", "Enter the Steam Guard code sent to your email.", previousCodeWasIncorrect);
             if (previousCodeWasIncorrect)
             {
                 Console.Error.WriteLine("The previous 2-factor auth code you have provided is incorrect.");
@@ -68,6 +72,7 @@ namespace DepotDownloader
                 return Task.FromResult(false);
             }
 
+            FrontendProtocol.Emit("mobile_confirmation");
             Console.Error.WriteLine("STEAM GUARD! Use the Steam Mobile App to confirm your sign in...");
 
             return Task.FromResult(true);
