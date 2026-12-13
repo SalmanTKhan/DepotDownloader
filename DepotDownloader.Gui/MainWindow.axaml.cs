@@ -38,10 +38,11 @@ public partial class MainWindow : Window
                 attached.PropertyChanged -= AuthenticationChanged;
             }
             ClearSecret(this, EventArgs.Empty);
+            attached?.Dispose();
         };
         Closing += (_, args) =>
         {
-            if (DataContext is DownloadViewModel vm && vm.IsBusy)
+            if (DataContext is DownloadViewModel vm && (vm.IsBusy || vm.QueueRunning))
             {
                 args.Cancel = true;
                 vm.SetMessage("Cancel the active job and wait for it to stop before closing.");
@@ -129,6 +130,22 @@ public partial class MainWindow : Window
         e.Handled = true;
         await SubmitSecretAsync();
     }
+
+    private void SaveProfile(object? sender, RoutedEventArgs e) => ViewModel.SaveProfile(false);
+    private void UpdateProfile(object? sender, RoutedEventArgs e) => ViewModel.SaveProfile(true);
+    private void LoadProfile(object? sender, RoutedEventArgs e) => ViewModel.LoadProfile();
+    private void DuplicateProfile(object? sender, RoutedEventArgs e) => ViewModel.DuplicateProfile();
+    private void RemoveProfile(object? sender, RoutedEventArgs e) => ViewModel.RemoveProfile();
+    private void SaveSettings(object? sender, RoutedEventArgs e) => ViewModel.SaveSettings();
+    private void EnqueueProfile(object? sender, RoutedEventArgs e) => ViewModel.EnqueueProfile();
+    private void EnqueueCurrent(object? sender, RoutedEventArgs e) => ViewModel.EnqueueCurrent();
+    private async void RunQueue(object? sender, RoutedEventArgs e) => await ViewModel.RunQueueAsync();
+    private void LoadJob(object? sender, RoutedEventArgs e) => ViewModel.LoadJob();
+    private void RetryJob(object? sender, RoutedEventArgs e) => ViewModel.RetryJob();
+    private void MoveJobUp(object? sender, RoutedEventArgs e) => ViewModel.MoveJob(-1);
+    private void MoveJobDown(object? sender, RoutedEventArgs e) => ViewModel.MoveJob(1);
+    private void RemoveJob(object? sender, RoutedEventArgs e) => ViewModel.RemoveJob();
+    private void ClearHistory(object? sender, RoutedEventArgs e) => ViewModel.ClearHistory();
 
     private async void StartDownload(object? sender, RoutedEventArgs e) => await ViewModel.StartAsync();
     private async void QueryBuild(object? sender, RoutedEventArgs e) => await ViewModel.StartAsync(listBuilds: true);
