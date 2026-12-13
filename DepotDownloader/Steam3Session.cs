@@ -549,7 +549,8 @@ namespace DepotDownloader
                     authSession = null;
                 }
 
-                steamUser.LogOn(logonDetails);
+                if (!FrontendProtocol.Token.IsCancellationRequested)
+                    steamUser.LogOn(logonDetails);
             }
         }
 
