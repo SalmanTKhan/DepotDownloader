@@ -733,6 +733,29 @@ namespace DepotDownloader
             public ulong plannedInstallSize;
             public ulong totalBytesCompressed;
             public ulong totalBytesUncompressed;
+            public readonly TransferDiagnostics diagnostics = new();
+            public long totalChunks;
+            public long totalFiles;
+            public double networkSeconds;
+            public double peakNetworkRate;
+            public double peakWriteRate;
+            public bool hasRateSample;
+        }
+
+        private sealed class TransferDiagnostics
+        {
+            public long retries;
+            public long errors;
+            public long timeouts;
+            public long authRetries;
+
+            public void AddTo(TransferDiagnostics target)
+            {
+                target.retries += Interlocked.Read(ref retries);
+                target.errors += Interlocked.Read(ref errors);
+                target.timeouts += Interlocked.Read(ref timeouts);
+                target.authRetries += Interlocked.Read(ref authRetries);
+            }
         }
 
         private class DepotDownloadCounter
@@ -741,19 +764,58 @@ namespace DepotDownloader
             public ulong sizeDownloaded;
             public ulong depotBytesCompressed;
             public ulong depotBytesUncompressed;
+            public readonly TransferDiagnostics diagnostics = new();
         }
 
-        // Periodic plain-text snapshots keep logs usable in terminals and redirected output.
-        private sealed class DownloadProgress(uint depotId, int fileCount, GlobalDownloadCounter global, DepotDownloadCounter depot)
+        private static string FormatBytes(double bytes)
+        {
+            string[] units = ["B", "KiB", "MiB", "GiB", "TiB"];
+            var unit = 0;
+            while (bytes >= 1024 && unit < units.Length - 1)
+            {
+                bytes /= 1024;
+                unit++;
+            }
+            return $"{bytes:0.00} {units[unit]}";
+        }
+
+        private static double Percent(ulong done, ulong total) => total == 0 ? 100 : Math.Min(100, done * 100.0 / total);
+
+        private static string FormatDuration(TimeSpan duration) =>
+            duration.TotalDays >= 1 ? duration.ToString(@"d\.hh\:mm\:ss") : duration.ToString(@"hh\:mm\:ss");
+
+        private static string FormatEta(ulong remaining, double rate)
+        {
+            if (remaining == 0)
+                return "00:00:00";
+            var seconds = rate > 0 ? remaining / rate : double.PositiveInfinity;
+            return seconds <= TimeSpan.MaxValue.TotalSeconds - 1 ? FormatDuration(TimeSpan.FromSeconds(seconds)) : "--";
+        }
+
+        private static string ProgressBar(double percent, int width)
+        {
+            var filled = (int)Math.Clamp(Math.Floor(percent * width / 100), 0, width);
+            return "[" + new string('#', filled) + new string('-', width - filled) + "]";
+        }
+
+        // Use a rolling 15-second throughput window (or one interval when it exceeds 15 seconds).
+        private sealed class DownloadProgress(uint depotId, int fileCount, GlobalDownloadCounter global, DepotDownloadCounter depot, ProgressConsole display)
         {
             private readonly ConcurrentDictionary<FileStreamData, DepotManifest.FileData> activeFiles = new();
             private readonly Stopwatch elapsed = Stopwatch.StartNew();
+            private readonly Queue<(long time, ulong compressed, ulong uncompressed)> samples = new();
             private int preparedFiles;
             private int completedFiles;
+            private int activeChunks;
+            private long completedChunks;
+            private long plannedChunks;
             private long downloadStarted;
+            private long lastSample;
             private ulong previousCompressed;
             private ulong previousUncompressed;
-            private long previousSample;
+            private double peakNetworkRate;
+            private double peakWriteRate;
+            private bool hasRateSample;
 
             public void Prepared(bool complete)
             {
@@ -762,20 +824,25 @@ namespace DepotDownloader
                     Interlocked.Increment(ref completedFiles);
             }
 
-            public void StartDownloading()
+            public void StartDownloading(int chunkCount)
             {
+                Volatile.Write(ref plannedChunks, chunkCount);
                 Volatile.Write(ref downloadStarted, Stopwatch.GetTimestamp());
             }
 
             public void StartChunk(FileStreamData state, DepotManifest.FileData file)
             {
+                Interlocked.Increment(ref activeChunks);
                 if (Config.ProgressIntervalSeconds > 0)
                     activeFiles.TryAdd(state, file);
             }
 
+            public void EndChunk() => Interlocked.Decrement(ref activeChunks);
+
             public void ChunkWritten(FileStreamData state, int written)
             {
                 Interlocked.Add(ref state.bytesCompleted, written);
+                Interlocked.Increment(ref completedChunks);
             }
 
             public void CompleteFile(FileStreamData state)
@@ -801,30 +868,62 @@ namespace DepotDownloader
                 }
             }
 
-            private static string FormatBytes(double bytes)
+            private (double network, double write, double averageNetwork, double averageWrite) Sample(long start, long now, ulong compressed, ulong uncompressed)
             {
-                string[] units = ["B", "KiB", "MiB", "GiB", "TiB"];
-                var unit = 0;
-                while (bytes >= 1024 && unit < units.Length - 1)
+                if (samples.Count == 0)
+                    samples.Enqueue((start, 0, 0));
+
+                var seconds = Math.Max(0.001, Stopwatch.GetElapsedTime(lastSample == 0 ? start : lastSample, now).TotalSeconds);
+                // Ignore sub-second partial windows when calculating the sampled peak.
+                if (seconds >= 0.5)
                 {
-                    bytes /= 1024;
-                    unit++;
+                    peakNetworkRate = Math.Max(peakNetworkRate, (compressed - previousCompressed) / seconds);
+                    peakWriteRate = Math.Max(peakWriteRate, (uncompressed - previousUncompressed) / seconds);
+                    hasRateSample = true;
                 }
-                return $"{bytes:0.00} {units[unit]}";
+                lastSample = now;
+                previousCompressed = compressed;
+                previousUncompressed = uncompressed;
+                samples.Enqueue((now, compressed, uncompressed));
+                var window = Math.Max(15, Config.ProgressIntervalSeconds);
+                while (samples.Count > 2 && Stopwatch.GetElapsedTime(samples.ElementAt(1).time, now).TotalSeconds >= window)
+                    samples.Dequeue();
+
+                var baseline = samples.Peek();
+                var rollingSeconds = Math.Max(0.001, Stopwatch.GetElapsedTime(baseline.time, now).TotalSeconds);
+                var totalSeconds = Math.Max(0.001, Stopwatch.GetElapsedTime(start, now).TotalSeconds);
+                return ((compressed - baseline.compressed) / rollingSeconds,
+                    (uncompressed - baseline.uncompressed) / rollingSeconds,
+                    compressed / totalSeconds, uncompressed / totalSeconds);
             }
 
-            private static double Percent(ulong done, ulong total) => total == 0 ? 100 : Math.Min(100, done * 100.0 / total);
+            public void Finish()
+            {
+                // Only called after the reporter and all workers have stopped.
+                var start = Volatile.Read(ref downloadStarted);
+                if (start != 0 && Volatile.Read(ref plannedChunks) > 0)
+                {
+                    var now = Stopwatch.GetTimestamp();
+                    Sample(start, now, depot.depotBytesCompressed, depot.depotBytesUncompressed);
+                    global.networkSeconds += Stopwatch.GetElapsedTime(start, now).TotalSeconds;
+                    global.peakNetworkRate = Math.Max(global.peakNetworkRate, peakNetworkRate);
+                    global.peakWriteRate = Math.Max(global.peakWriteRate, peakWriteRate);
+                    global.hasRateSample |= hasRateSample;
+                }
 
-            private static string FormatDuration(TimeSpan duration) =>
-                duration.TotalDays >= 1 ? duration.ToString(@"d\.hh\:mm\:ss") : duration.ToString(@"hh\:mm\:ss");
+                global.totalChunks += Interlocked.Read(ref completedChunks);
+                global.totalFiles += Volatile.Read(ref completedFiles);
+            }
 
             private void Report()
             {
                 var start = Volatile.Read(ref downloadStarted);
                 if (start == 0)
                 {
-                    Console.WriteLine("[Preparing depot {0}] {1}/{2} files ready | elapsed {3}",
-                        depotId, Volatile.Read(ref preparedFiles), fileCount, FormatDuration(elapsed.Elapsed));
+                    var ready = Volatile.Read(ref preparedFiles);
+                    var message = $"[Preparing depot {depotId}] {ready}/{fileCount} files ready | elapsed {FormatDuration(elapsed.Elapsed)}";
+                    display.Show(message, [$"Preparing depot {depotId} {ProgressBar(Percent((ulong)ready, (ulong)fileCount), 20)} {ready}/{fileCount} files",
+                        $"Elapsed {FormatDuration(elapsed.Elapsed)}"]);
                     return;
                 }
 
@@ -837,39 +936,57 @@ namespace DepotDownloader
                     uncompressed = depot.depotBytesUncompressed;
                 }
 
-                ulong appTotal, appDone;
+                ulong appTotal, appDone, appReused;
                 lock (global)
                 {
                     appTotal = global.plannedInstallSize;
-                    appDone = appTotal - global.completeDownloadSize + global.totalBytesUncompressed;
+                    appReused = appTotal >= global.completeDownloadSize ? appTotal - global.completeDownloadSize : 0;
+                    appDone = appReused + global.totalBytesUncompressed;
                 }
 
                 var now = Stopwatch.GetTimestamp();
-                var seconds = Math.Max(0.001, Stopwatch.GetElapsedTime(previousSample == 0 ? start : previousSample, now).TotalSeconds);
-                var networkRate = (compressed - previousCompressed) / seconds;
-                var writeRate = (uncompressed - previousUncompressed) / seconds;
-                previousCompressed = compressed;
-                previousUncompressed = uncompressed;
-                previousSample = now;
+                var stalled = lastSample != 0 && uncompressed == previousUncompressed;
+                var (networkRate, writeRate, averageNetwork, averageWrite) = Sample(start, now, compressed, uncompressed);
                 var remaining = total > done ? total - done : 0;
-                var etaSeconds = writeRate > 0 ? remaining / writeRate : double.PositiveInfinity;
-                var eta = remaining == 0 ? "00:00:00" :
-                    etaSeconds <= TimeSpan.MaxValue.TotalSeconds - 1 ? FormatDuration(TimeSpan.FromSeconds(etaSeconds)) : "--";
+                var eta = FormatEta(remaining, stalled ? 0 : writeRate);
+                var reused = done >= uncompressed ? done - uncompressed : 0;
+                var complete = Volatile.Read(ref completedFiles);
+                var chunks = Interlocked.Read(ref completedChunks);
+                var chunkCount = Volatile.Read(ref plannedChunks);
+                var inFlight = Volatile.Read(ref activeChunks);
+                var retries = Interlocked.Read(ref depot.diagnostics.retries);
+                var errors = Interlocked.Read(ref depot.diagnostics.errors);
+                var timeouts = Interlocked.Read(ref depot.diagnostics.timeouts);
+                var auth = Interlocked.Read(ref depot.diagnostics.authRetries);
 
-                var active = activeFiles.ToArray();
-                var current = active.Take(3).Select(entry =>
+                var active = activeFiles.ToArray().OrderBy(entry => entry.Value.FileName, StringComparer.Ordinal).ToArray();
+                var fileLines = active.Take(3).Select(entry =>
                 {
-                    var bytes = (ulong)Math.Max(0, Interlocked.Read(ref entry.Key.bytesCompleted));
-                    return $"{entry.Value.FileName} {Percent(bytes, entry.Value.TotalSize):0.0}% ({FormatBytes(bytes)}/{FormatBytes(entry.Value.TotalSize)})";
-                });
-                var details = active.Length == 0 ? "waiting for chunks" : string.Join(" | ", current);
+                    var state = entry.Key;
+                    var bytes = (ulong)Math.Max(0, Interlocked.Read(ref state.bytesCompleted));
+                    var percent = Percent(bytes, entry.Value.TotalSize);
+                    return (plain: $"{entry.Value.FileName} {percent:0.0}% ({FormatBytes(bytes)}/{FormatBytes(entry.Value.TotalSize)})",
+                        bar: $"  {ProgressBar(percent, 12)} {percent,5:0.0}% {FormatBytes(bytes)}/{FormatBytes(entry.Value.TotalSize)} {entry.Value.FileName}");
+                }).ToArray();
+                var details = active.Length == 0 ? "waiting for chunks" : string.Join(" | ", fileLines.Select(entry => entry.plain));
                 if (active.Length > 3)
                     details += $" | +{active.Length - 3} more";
 
-                Console.WriteLine("[Depot {0}] {1:0.0}% ({2}/{3}) | App {4:0.0}% | CDN {5}/s | Written {6}/s | Depot ETA {7} | Elapsed {8} | Files {9}/{10} | {11}",
-                    depotId, Percent(done, total), FormatBytes(done), FormatBytes(total), Percent(appDone, appTotal),
-                    FormatBytes(networkRate), FormatBytes(writeRate), eta, FormatDuration(Stopwatch.GetElapsedTime(start, now)),
-                    Volatile.Read(ref completedFiles), fileCount, details);
+                var plain = $"[Depot {depotId}] {Percent(done, total):0.0}% ({FormatBytes(done)}/{FormatBytes(total)}) | App {Percent(appDone, appTotal):0.0}% | CDN {FormatBytes(networkRate)}/s | Written {FormatBytes(writeRate)}/s | Avg CDN {FormatBytes(averageNetwork)}/s | Peak CDN {(hasRateSample ? FormatBytes(peakNetworkRate) + "/s" : "--")} | Depot ETA {eta} | Elapsed {FormatDuration(Stopwatch.GetElapsedTime(start, now))} | Reused {FormatBytes(reused)} | Files {complete}/{fileCount} | Chunks {chunks}/{chunkCount} ({inFlight} active) | Retries {retries} | Errors {errors} (timeouts {timeouts}) | Auth retries {auth} | {details}";
+
+                var panel = new List<string>
+                {
+                    $"Depot {depotId} {ProgressBar(Percent(done, total), 20)} {Percent(done, total):0.0}% {FormatBytes(done)}/{FormatBytes(total)}",
+                    $"App {Percent(appDone, appTotal):0.0}% | ETA {eta} | Elapsed {FormatDuration(Stopwatch.GetElapsedTime(start, now))}",
+                    $"CDN {FormatBytes(networkRate)}/s | Avg {FormatBytes(averageNetwork)}/s | Peak {(hasRateSample ? FormatBytes(peakNetworkRate) + "/s" : "--")}",
+                    $"Written {FormatBytes(writeRate)}/s | Avg {FormatBytes(averageWrite)}/s | Reused {FormatBytes(reused)}",
+                    $"Files {complete}/{fileCount} | Chunks {chunks}/{chunkCount} | Active {inFlight}/{Config.MaxDownloads}",
+                    $"Retries {retries} | Errors {errors} | Timeouts {timeouts} | Auth retries {auth}"
+                };
+                panel.AddRange(fileLines.Select(entry => entry.bar));
+                if (active.Length > 3)
+                    panel.Add($"  +{active.Length - 3} more active files");
+                display.Show(plain, [.. panel]);
             }
         }
 
@@ -881,6 +998,7 @@ namespace DepotDownloader
 
             using var cts = new CancellationTokenSource();
             var downloadCounter = new GlobalDownloadCounter();
+            var elapsed = Stopwatch.StartNew();
 
             // Prepare all groups before downloading so progress totals include every directory.
             var groups = new List<(List<DepotFilesData> files, HashSet<string> names)>();
@@ -932,8 +1050,24 @@ namespace DepotDownloader
 
             Ansi.Progress(Ansi.ProgressState.Hidden);
 
-            Console.WriteLine("Total downloaded: {0} bytes ({1} bytes uncompressed) from {2} depots",
-                downloadCounter.totalBytesCompressed, downloadCounter.totalBytesUncompressed, depots.Count);
+            var reused = downloadCounter.plannedInstallSize >= downloadCounter.completeDownloadSize
+                ? downloadCounter.plannedInstallSize - downloadCounter.completeDownloadSize : 0;
+            var networkSeconds = downloadCounter.networkSeconds;
+            var averageNetwork = networkSeconds > 0 ? FormatBytes(downloadCounter.totalBytesCompressed / networkSeconds) + "/s" : "--";
+            var averageWrite = networkSeconds > 0 ? FormatBytes(downloadCounter.totalBytesUncompressed / networkSeconds) + "/s" : "--";
+            Console.WriteLine("Download summary");
+            Console.WriteLine("  Depots: {0} | Files completed: {1} | Chunks downloaded: {2}", depots.Count, downloadCounter.totalFiles, downloadCounter.totalChunks);
+            Console.WriteLine("  CDN payload: {0} | Written: {1} | Reused: {2} | Planned install: {3}",
+                FormatBytes(downloadCounter.totalBytesCompressed), FormatBytes(downloadCounter.totalBytesUncompressed),
+                FormatBytes(reused), FormatBytes(downloadCounter.plannedInstallSize));
+            Console.WriteLine("  Elapsed: {0} | Chunk transfer time: {1}", FormatDuration(elapsed.Elapsed), FormatDuration(TimeSpan.FromSeconds(networkSeconds)));
+            Console.WriteLine("  Average CDN: {0} | Average write: {1}", averageNetwork, averageWrite);
+            Console.WriteLine("  Sampled peak CDN: {0} | Sampled peak write: {1}",
+                downloadCounter.hasRateSample ? FormatBytes(downloadCounter.peakNetworkRate) + "/s" : "--",
+                downloadCounter.hasRateSample ? FormatBytes(downloadCounter.peakWriteRate) + "/s" : "--");
+            var diagnostics = downloadCounter.diagnostics;
+            Console.WriteLine("  Retries: {0} | Errors: {1} | Timeouts: {2} | Auth retries: {3}",
+                diagnostics.retries, diagnostics.errors, diagnostics.timeouts, diagnostics.authRetries);
         }
 
         private static async Task<DepotFilesData> ProcessDepotManifestAndFiles(CancellationTokenSource cts, DepotDownloadInfo depot, GlobalDownloadCounter downloadCounter, DepotConfigStore store, bool trackInstalledManifest)
@@ -1044,6 +1178,8 @@ namespace DepotDownloader
                         }
                         catch (TaskCanceledException)
                         {
+                            Interlocked.Increment(ref depotCounter.diagnostics.errors);
+                            Interlocked.Increment(ref depotCounter.diagnostics.timeouts);
                             Console.WriteLine("Connection timeout downloading depot manifest {0} {1}", depot.DepotId, depot.ManifestId);
                         }
                         catch (SteamKitWebRequestException e)
@@ -1052,12 +1188,15 @@ namespace DepotDownloader
                             if (e.StatusCode == HttpStatusCode.Forbidden && !steam3.CDNAuthTokens.ContainsKey((depot.DepotId, connection.Host)))
                             {
                                 await steam3.RequestCDNAuthToken(depot.AppId, depot.DepotId, connection);
+                                Interlocked.Increment(ref depotCounter.diagnostics.authRetries);
+                                Interlocked.Increment(ref depotCounter.diagnostics.retries);
 
                                 cdnPool.ReturnConnection(connection);
 
                                 continue;
                             }
 
+                            Interlocked.Increment(ref depotCounter.diagnostics.errors);
                             cdnPool.ReturnBrokenConnection(connection);
 
                             if (e.StatusCode == HttpStatusCode.Unauthorized || e.StatusCode == HttpStatusCode.Forbidden)
@@ -1081,11 +1220,14 @@ namespace DepotDownloader
                         catch (Exception e)
                         {
                             cdnPool.ReturnBrokenConnection(connection);
+                            Interlocked.Increment(ref depotCounter.diagnostics.errors);
                             Console.WriteLine("Error downloading manifest for depot {0} {1}: {2}", depot.DepotId, depot.ManifestId, e.Message);
                         }
 
                         if (newManifest == null)
                         {
+                            cts.Token.ThrowIfCancellationRequested();
+                            Interlocked.Increment(ref depotCounter.diagnostics.retries);
                             await backoff.DelayAsync(cts.Token).ConfigureAwait(false);
                         }
                     } while (newManifest == null);
@@ -1108,6 +1250,7 @@ namespace DepotDownloader
             if (Config.DownloadManifestOnly)
             {
                 DumpManifestToTextFile(depot, newManifest);
+                depotCounter.diagnostics.AddTo(downloadCounter.diagnostics);
                 return null;
             }
 
@@ -1184,7 +1327,8 @@ namespace DepotDownloader
                 CancellationToken = cts.Token
             };
 
-            var progress = new DownloadProgress(depot.DepotId, files.Length, downloadCounter, depotCounter);
+            using var display = new ProgressConsole(Config.ProgressIntervalSeconds > 0 && !Config.PlainProgress && !DebugLog.Enabled);
+            var progress = new DownloadProgress(depot.DepotId, files.Length, downloadCounter, depotCounter, display);
             using var progressCancellation = new CancellationTokenSource();
             var progressTask = progress.RunAsync(progressCancellation.Token);
             try
@@ -1196,20 +1340,32 @@ namespace DepotDownloader
                     progress.Prepared(complete);
                 });
 
-                progress.StartDownloading();
+                progress.StartDownloading(networkChunkQueue.Count);
                 await Parallel.ForEachAsync(networkChunkQueue, parallelOptions, async (q, cancellationToken) =>
                 {
-                    await DownloadSteam3AsyncDepotFileChunk(
-                        cts, downloadCounter, depotFilesData,
-                        q.fileData, q.fileStreamData, q.chunk, progress
-                    );
+                    progress.StartChunk(q.fileStreamData, q.fileData);
+                    try
+                    {
+                        await DownloadSteam3AsyncDepotFileChunk(
+                            cts, downloadCounter, depotFilesData,
+                            q.fileData, q.fileStreamData, q.chunk, progress
+                        );
+                    }
+                    finally
+                    {
+                        progress.EndChunk();
+                    }
                 });
             }
             finally
             {
                 await progressCancellation.CancelAsync().ConfigureAwait(false);
                 await progressTask.ConfigureAwait(false);
+                progress.Finish();
+                display.Dispose();
             }
+
+            depotCounter.diagnostics.AddTo(downloadCounter.diagnostics);
 
             // Check for deleted files if updating the depot.
             if (depotFilesData.previousManifest != null)
@@ -1237,7 +1393,8 @@ namespace DepotDownloader
                 depotFilesData.configStore.Save();
             }
 
-            Console.WriteLine("Depot {0} - Downloaded {1} bytes ({2} bytes uncompressed)", depot.DepotId, depotCounter.depotBytesCompressed, depotCounter.depotBytesUncompressed);
+            Console.WriteLine("Depot {0} - Downloaded {1} ({2} uncompressed)", depot.DepotId,
+                FormatBytes(depotCounter.depotBytesCompressed), FormatBytes(depotCounter.depotBytesUncompressed));
         }
 
         private static bool DownloadSteam3AsyncDepotFile(
@@ -1464,8 +1621,6 @@ namespace DepotDownloader
             DownloadProgress progress)
         {
             cts.Token.ThrowIfCancellationRequested();
-            progress.StartChunk(fileStreamData, file);
-
             var depot = depotFilesData.depotDownloadInfo;
             var depotDownloadCounter = depotFilesData.depotCounter;
 
@@ -1512,6 +1667,8 @@ namespace DepotDownloader
                     }
                     catch (TaskCanceledException)
                     {
+                        Interlocked.Increment(ref depotDownloadCounter.diagnostics.errors);
+                        Interlocked.Increment(ref depotDownloadCounter.diagnostics.timeouts);
                         Console.WriteLine("Connection timeout downloading chunk {0}", chunkID);
                         cdnPool.ReturnBrokenConnection(connection);
                     }
@@ -1523,12 +1680,15 @@ namespace DepotDownloader
                             (!steam3.CDNAuthTokens.TryGetValue((depot.DepotId, connection.Host), out var authTokenCallbackPromise) || !authTokenCallbackPromise.Task.IsCompleted))
                         {
                             await steam3.RequestCDNAuthToken(depot.AppId, depot.DepotId, connection);
+                            Interlocked.Increment(ref depotDownloadCounter.diagnostics.authRetries);
+                            Interlocked.Increment(ref depotDownloadCounter.diagnostics.retries);
 
                             cdnPool.ReturnConnection(connection);
 
                             continue;
                         }
 
+                        Interlocked.Increment(ref depotDownloadCounter.diagnostics.errors);
                         cdnPool.ReturnBrokenConnection(connection);
 
                         if (e.StatusCode == HttpStatusCode.Unauthorized || e.StatusCode == HttpStatusCode.Forbidden)
@@ -1546,11 +1706,14 @@ namespace DepotDownloader
                     catch (Exception e)
                     {
                         cdnPool.ReturnBrokenConnection(connection);
+                        Interlocked.Increment(ref depotDownloadCounter.diagnostics.errors);
                         Console.WriteLine("Error downloading chunk {0}: {1}", chunkID, e.Message);
                     }
 
                     if (written == 0)
                     {
+                        cts.Token.ThrowIfCancellationRequested();
+                        Interlocked.Increment(ref depotDownloadCounter.diagnostics.retries);
                         await backoff.DelayAsync(cts.Token).ConfigureAwait(false);
                     }
                 } while (written == 0);
