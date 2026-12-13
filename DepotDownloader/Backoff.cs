@@ -19,11 +19,14 @@ namespace DepotDownloader
             }
         }
 
-        public Task DelayAsync(CancellationToken cancellationToken)
+        public double DelaySeconds => Math.Min(120.0, Math.Pow(1.3, Math.Max(0, attempts - 1)));
+
+        public Task DelayAsync(CancellationToken cancellationToken, bool log = true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var seconds = Math.Min(120.0, Math.Pow(1.3, Math.Max(0, attempts - 1)));
-            Console.WriteLine("Retrying in {0:F2} seconds.", seconds);
+            var seconds = DelaySeconds;
+            if (log)
+                Console.WriteLine("Retrying in {0:F2} seconds.", seconds);
             return Task.Delay(TimeSpan.FromSeconds(seconds), cancellationToken);
         }
     }
