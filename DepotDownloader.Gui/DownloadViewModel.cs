@@ -43,6 +43,8 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
     private Bitmap? qrImage;
     private bool authenticated;
     private bool suppressAuthDiagnostics;
+    private int selectedTab;
+    private DashboardSnapshot dashboard = new();
 
     public DownloadViewModel()
     {
@@ -94,6 +96,8 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
     public bool HasQr => QrImage != null;
     // The view clears its masked text box whenever the prompt changes.
     public event EventHandler? ClearSecretInput;
+    public int SelectedTab { get => selectedTab; set => Set(ref selectedTab, value); }
+    public DashboardSnapshot Dashboard { get => dashboard; private set => Set(ref dashboard, value); }
     public string Status { get => status; private set => Set(ref status, value); }
     public string ProgressText { get => progressText; private set => Set(ref progressText, value); }
     public string LogText { get => logText; private set => Set(ref logText, value); }
@@ -134,6 +138,8 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
         }
         RefreshLog();
         ResetAuthentication();
+        Dashboard = new DashboardSnapshot { Phase = "Connecting", Destination = request.Directory };
+        SelectedTab = 1;
         suppressAuthDiagnostics = request.Login != LoginMode.Anonymous;
         cancelRequested = false;
         forceStopped = false;
@@ -158,10 +164,17 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
             };
             if (result.ExitCode == 0)
                 Percent = 100;
+            Dashboard = Dashboard.End(result.Status switch
+            {
+                "completed" => listBuilds ? "Build query complete" : request.ManifestOnly ? "Manifest query complete" : "Completed",
+                "cancelled" => "Cancelled",
+                _ => "Failed"
+            });
         }
         catch (Exception ex)
         {
             // A missing or invalid terminal result is never counted as success.
+            Dashboard = Dashboard.End(forceStopped ? "Force stopped" : "Failed");
             Status = forceStopped ? "Force stopped. Revalidation may be required." :
                 $"Downloader did not complete: {ex.GetType().Name}. See diagnostics and check the CLI path.";
         }
@@ -180,6 +193,7 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
     {
         if (!CanCancel) return;
         cancelRequested = true;
+        Dashboard = Dashboard.End("Cancelling");
         ResetAuthentication();
         RaiseAvailability();
         Status = "Cancellation requested. Waiting for the downloader to stop...";
@@ -261,6 +275,12 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
         if (cancelRequested && kind is not ("result" or "protocol_error" or "error"))
             return;
 
+        var next = Dashboard.Apply(item);
+        if (kind is "preparation" or "preparation_completed" or "progress" or "retry" or "depot_completed")
+        {
+            if (ReferenceEquals(next, Dashboard)) return;
+        }
+        Dashboard = next;
         switch (kind)
         {
             case "hello":
@@ -291,12 +311,14 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
                 Status = AuthMessage;
                 break;
             case "prompt":
+                SelectedTab = 1;
                 authenticated = false;
                 Volatile.Write(ref suppressAuthDiagnostics, true);
                 ShowPrompt(item);
                 break;
             case "qr_challenge":
                 if (authenticated) break;
+                SelectedTab = 1;
                 ClearPrompt();
                 ShowQr(item.GetProperty("url").GetString() ?? "");
                 break;
@@ -343,6 +365,7 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
                 AddDiagnostic(ProgressText);
                 break;
             case "summary":
+                Indeterminate = false;
                 ProgressText = $"Written {Bytes(item.GetProperty("writtenBytes").GetDouble())} | Reused {Bytes(item.GetProperty("reusedBytes").GetDouble())}";
                 break;
             case "protocol_error":
