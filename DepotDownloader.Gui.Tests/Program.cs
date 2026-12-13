@@ -123,8 +123,41 @@ var qr = await client.RunAsync(Request(7) with { Login = LoginMode.Qr }, item =>
 Require(qr.ExitCode == 0 && qrCount == 2, "QR refresh");
 Require(!((Request(1) with { RememberSession = true }).Arguments()).Contains("-remember-password"), "anonymous remember flag ignored");
 Console.WriteLine("PASS: password and Steam Guard responses, QR refresh events and authentication argument isolation");
+// Replay lifecycle events directly through the pure dashboard reducer.
+var dashboard = new DashboardSnapshot();
+dashboard = Apply(dashboard, """{"type":"depot_started","depotId":372001,"manifestId":"1475582979936908023","directory":"example","totalBytes":1000}""");
+dashboard = Apply(dashboard, """{"type":"preparation","depotId":372001,"manifestId":"1475582979936908023","processedBytes":800,"totalBytes":1000,"filesReady":4,"fileCount":5,"checksumBytes":750,"checksumBytesPerSecond":250,"reusedBytes":600,"neededBytes":200,"undecidedBytes":200,"elapsedSeconds":3,"etaSeconds":1}""");
+Require(dashboard.IsPreparing && dashboard.DepotPercent == 80 && dashboard.Checksum == 750 && dashboard.Reused == 600, "preparation stats");
+dashboard = Apply(dashboard, """{"type":"preparation_completed","depotId":372001,"manifestId":"1475582979936908023","fileCount":5,"filesCompleted":3,"totalBytes":1000,"reusedBytes":700,"neededBytes":300,"checksumBytes":950,"chunkCount":6,"elapsedSeconds":4}""");
+Require(dashboard.Phase == "Downloading" && dashboard.DepotPercent == 70 && dashboard.Needed == 300, "transition to installed byte progress");
+var stale = Apply(dashboard, """{"type":"preparation","depotId":372001,"manifestId":"1475582979936908023"}""");
+Require(ReferenceEquals(stale, dashboard), "stale preparation snapshot ignored");
+dashboard = Apply(dashboard, """{"type":"retry","depotId":372001,"manifestId":"1475582979936908023","path":"data/bg.ipf","httpStatus":503,"delaySeconds":1.3,"retryCount":2}""");
+Require(dashboard.Retries == 2 && dashboard.LastRetry.Contains("503"), "retry diagnostics");
+var progressEvent = """{"type":"progress","depotId":372001,"manifestId":"1475582979936908023","completedBytes":850,"totalBytes":1000,"appCompletedBytes":850,"appTotalBytes":2000,"cdnBytesPerSecond":100,"writeBytesPerSecond":120,"averageCdnBytesPerSecond":90,"peakCdnBytesPerSecond":130,"reusedBytes":700,"elapsedSeconds":5,"etaSeconds":null,"filesCompleted":4,"fileCount":5,"chunksCompleted":3,"chunkCount":6,"activeChunks":2,"maxDownloads":8,"retries":2,"errors":2,"timeouts":0,"authRetries":0,"waitingRetries":1,"httpErrors":{"503":2},"activeFiles":[{"path":"data/bg.ipf","completedBytes":50,"totalBytes":100}]}""";
+dashboard = Apply(dashboard, progressEvent);
+Require(dashboard.DepotPercent == 85 && dashboard.AppPercent == 42.5 && dashboard.Eta == null &&
+    dashboard.ActiveFiles.Single().Percent == 50 && dashboard.Samples.Count == 1 && dashboard.HttpErrors.Contains("503: 2"), "download metrics");
+for (var second = 6; second < 250; second++)
+    dashboard = Apply(dashboard, progressEvent.Replace("\"elapsedSeconds\":5,", $"\"elapsedSeconds\":{second},"));
+Require(dashboard.Samples.Count <= 121 && dashboard.Samples[^1].Seconds == 249 &&
+    dashboard.Samples[0].Seconds >= 129, "bounded chronological throughput history");
+dashboard = Apply(dashboard, """{"type":"depot_completed","depotId":372001,"manifestId":"1475582979936908023","totalBytes":1000,"filesCompleted":5}""");
+Require(dashboard.DepotPercent == 100 && dashboard.ActiveFiles.Count == 0 && dashboard.Workers == 0, "depot completion");
+dashboard = Apply(dashboard, """{"type":"summary","totalBytes":2000,"compressedBytes":250,"writtenBytes":300,"reusedBytes":1700,"filesCompleted":10,"chunksCompleted":6,"elapsedSeconds":12,"preparationSeconds":4,"transferSeconds":8,"retries":2,"errors":2,"timeouts":0,"authRetries":0,"httpErrors":{"503":2}}""");
+Require(dashboard.HasSummary && dashboard.Phase == "Finalizing" && dashboard.AppPercent == 100, "summary not terminal");
+Require(dashboard.End("Failed").Phase == "Failed" && dashboard.End("Completed").Phase == "Completed", "terminal result controls outcome");
+var nextDepot = Apply(dashboard, """{"type":"depot_started","depotId":372002,"manifestId":"123","directory":"other","totalBytes":10}""");
+Require(nextDepot.Samples.Count == 0 && nextDepot.Retries == 0 && !nextDepot.HasSummary, "new depot clears scoped metrics");
+Console.WriteLine("PASS: dashboard phase transitions, progress, retries, bounded chart history and final summary");
 Console.WriteLine("GUI process smoke: PASS");
 return 0;
+
+static DashboardSnapshot Apply(DashboardSnapshot snapshot, string json)
+{
+    using var document = JsonDocument.Parse(json);
+    return snapshot.Apply(document.RootElement);
+}
 
 static bool ResponseMatches(JsonElement value, long id, string secret) =>
     value.GetProperty("type").GetString() == "response" &&

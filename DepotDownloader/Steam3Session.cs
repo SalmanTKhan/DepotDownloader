@@ -547,9 +547,9 @@ namespace DepotDownloader
                     catch (Exception ex)
                     {
                         if (FrontendProtocol.Enabled)
-                                FrontendProtocol.Emit("auth_failed", w => w.WriteString("reason", "authentication_failed"));
-                            else
-                                Console.Error.WriteLine("Failed to authenticate with Steam: " + ex.Message);
+                            FrontendProtocol.Emit("auth_failed", w => w.WriteString("reason", "authentication_failed"));
+                        else
+                            Console.Error.WriteLine("Failed to authenticate with Steam: " + ex.Message);
                         Abort(false);
                         return;
                     }

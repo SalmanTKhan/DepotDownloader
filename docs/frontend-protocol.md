@@ -59,7 +59,7 @@ JSON mode rejects -debug, -password/-pass, -branchpassword/-betapassword,
 | progress | depotId, manifestId, completedBytes, totalBytes, appCompletedBytes, appTotalBytes, cdnBytesPerSecond, writeBytesPerSecond, averageCdnBytesPerSecond, peakCdnBytesPerSecond, reusedBytes, elapsedSeconds, etaSeconds (nullable), filesCompleted, fileCount, chunksCompleted, chunkCount, activeChunks, maxDownloads, retries, errors, timeouts, authRetries, waitingRetries, httpErrors (status-code map), activeFiles (up to 20 objects with path, completedBytes, totalBytes) |
 | retry | depotId, manifestId, path, httpStatus (nullable), delaySeconds, retryCount |
 | depot_completed | depotId, manifestId, compressedBytes, writtenBytes, totalBytes, filesCompleted |
-| summary | totalBytes, compressedBytes, writtenBytes, reusedBytes, filesCompleted, chunksCompleted, elapsedSeconds, preparationSeconds, transferSeconds, retries, errors, timeouts, authRetries, httpErrors |
+| summary | totalBytes, compressedBytes, writtenBytes, reusedBytes, filesCompleted, chunksCompleted, elapsedSeconds, preparationSeconds, transferSeconds, retries, errors, timeouts, authRetries, httpErrors; optional additive fields: checksumBytes, validatedFiles, peakCdnBytesPerSecond (nullable), peakWriteBytesPerSecond (nullable) |
 | cancelling | none |
 | error / protocol_error | message |
 | result | exitCode, status |

@@ -6,14 +6,19 @@
         Title="DepotDownloader — Desktop"
         Width="1080" Height="790" MinWidth="740" MinHeight="580">
   <Grid RowDefinitions="Auto,*,Auto">
-    <Border Grid.Row="0" Padding="24,18" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
-      <StackPanel Spacing="4">
-        <TextBlock Text="DepotDownloader" FontSize="27" FontWeight="Bold" />
-        <TextBlock Text="Download and preserve Steam depot content" Classes="caption"/>
-      </StackPanel>
+    <Border Grid.Row="0" Padding="24,12" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Spacing="2">
+          <TextBlock Text="DepotDownloader" FontSize="25" FontWeight="Bold"/>
+          <TextBlock Text="Download and preserve Steam depot content" Classes="caption"/>
+        </StackPanel>
+        <TextBlock Grid.Column="1" Text="{Binding Dashboard.Phase}" VerticalAlignment="Center" FontWeight="SemiBold"/>
+      </Grid>
     </Border>
-    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
-      <StackPanel Margin="24" Spacing="16">
+    <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedTab, Mode=TwoWay}" Margin="12,4,12,0">
+      <TabItem Header="Configuration">
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="12" Spacing="12">
         <Border Classes="panel">
           <StackPanel Spacing="14" IsEnabled="{Binding CanEdit}">
             <TextBlock Text="Download configuration" Classes="section"/>
@@ -77,9 +82,16 @@
             </Border>
           </StackPanel>
         </Border>
-        <Border Classes="panel">
-          <StackPanel Spacing="10">
-            <TextBlock Text="Current job" Classes="section"/>
+
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="Download dashboard">
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="12" Spacing="12">
+            <Border Classes="panel">
+              <StackPanel Spacing="10">
+                <TextBlock Text="Current job" Classes="section"/>
             <TextBlock Text="{Binding AuthMessage}" IsVisible="{Binding ShowAuthMessage}" TextWrapping="Wrap"/>
             <Border x:Name="QrPanel" IsVisible="{Binding HasQr}" Background="White" Padding="12" CornerRadius="6" HorizontalAlignment="Center">
               <Image Source="{Binding QrImage}" Width="248" Height="248" Stretch="Uniform"/>
@@ -92,32 +104,156 @@
                 <Button Content="Submit" Classes="accent" IsEnabled="{Binding CanRespond}" Click="SubmitSecret"/>
               </StackPanel>
             </Border>
-            <TextBlock Text="{Binding Status}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-            <ProgressBar Minimum="0" Maximum="100" Value="{Binding Percent}" IsIndeterminate="{Binding Indeterminate}" Height="8"/>
-            <TextBlock Text="{Binding ProgressText}" TextWrapping="Wrap"/>
-            <WrapPanel Orientation="Horizontal">
-              <Button Content="Start download" Classes="accent" IsEnabled="{Binding CanEdit}" Click="StartDownload" Margin="0,0,8,4"/>
-              <Button Content="Query build" IsEnabled="{Binding CanEdit}" Click="QueryBuild" Margin="0,0,8,4"/>
-              <Button Content="Cancel" IsEnabled="{Binding CanCancel}" Click="CancelDownload" Margin="0,0,8,4"/>
-              <Button Content="Force stop" IsEnabled="{Binding CanForceStop}" Click="ForceStop" Margin="0,0,8,4"/>
-            </WrapPanel>
-            <TextBlock Text="Cancellation is cooperative. Force stopping may require revalidation on the next run."
-                       Classes="caption" TextWrapping="Wrap"/>
+
+                <TextBlock Text="{Binding Dashboard.DepotLabel}" FontWeight="SemiBold"/>
+                <TextBlock Text="{Binding Dashboard.Destination}" TextWrapping="Wrap" Classes="caption"/>
+                <TextBlock Text="{Binding ProgressText}" TextWrapping="Wrap"/>
+                <ProgressBar Minimum="0" Maximum="100" Value="{Binding Percent}" IsIndeterminate="{Binding Indeterminate}" Height="8"/>
+                <StackPanel IsVisible="{Binding Dashboard.ShowDepot}" Spacing="4">
+                  <TextBlock Text="{Binding Dashboard.DepotProgressLabel}" Classes="caption"/>
+                  <ProgressBar Minimum="0" Maximum="100" Value="{Binding Dashboard.DepotPercent}" Height="5"/>
+                  <TextBlock Text="{Binding Dashboard.AppProgress, StringFormat='Application installed: {0}'}" Classes="caption"/>
+                  <ProgressBar Minimum="0" Maximum="100" Value="{Binding Dashboard.AppPercent}" Height="5"/>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <Border Classes="panel" IsVisible="{Binding Dashboard.ShowDepot}">
+              <StackPanel Spacing="12">
+                <TextBlock Text="Transfer statistics" Classes="section"/>
+                <Grid ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="16" RowSpacing="12">
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="CDN speed" Classes="caption"/>
+                    <TextBlock Text="{Binding Dashboard.CdnText}" FontSize="21" FontWeight="SemiBold"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock Text="Write speed" Classes="caption"/>
+                    <TextBlock Text="{Binding Dashboard.WriteText}" FontSize="21" FontWeight="SemiBold"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="2" Spacing="4">
+                    <TextBlock Text="ETA" Classes="caption"/>
+                    <TextBlock Text="{Binding Dashboard.EtaText}" FontSize="21" FontWeight="SemiBold"/>
+                  </StackPanel>
+                  <StackPanel Grid.Row="1" Spacing="4">
+                    <TextBlock Text="Average CDN" Classes="caption"/>
+                    <TextBlock Text="{Binding Dashboard.AverageText}" FontWeight="SemiBold"/>
+                  </StackPanel>
+                  <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                    <TextBlock Text="Sampled peak CDN" Classes="caption"/>
+                    <TextBlock Text="{Binding Dashboard.PeakText}" FontWeight="SemiBold"/>
+                  </StackPanel>
+                  <StackPanel Grid.Row="1" Grid.Column="2" Spacing="4">
+                    <TextBlock Text="Elapsed (depot)" Classes="caption"/>
+                    <TextBlock Text="{Binding Dashboard.ElapsedText}" FontWeight="SemiBold"/>
+                  </StackPanel>
+                  <StackPanel Grid.Row="2" Spacing="4">
+                    <TextBlock Text="Files prepared / completed" Classes="caption"/>
+                    <TextBlock Text="{Binding Dashboard.FilesText}"/>
+                  </StackPanel>
+                  <StackPanel Grid.Row="2" Grid.Column="1" Spacing="4">
+                    <TextBlock Text="Chunks downloaded" Classes="caption"/>
+                    <TextBlock Text="{Binding Dashboard.ChunksText}"/>
+                  </StackPanel>
+                  <StackPanel Grid.Row="2" Grid.Column="2" Spacing="4">
+                    <TextBlock Text="Workers / limit" Classes="caption"/>
+                    <TextBlock Text="{Binding Dashboard.WorkersText}"/>
+                  </StackPanel>
+                </Grid>
+                <StackPanel IsVisible="{Binding Dashboard.ShowTransfer}" Spacing="6">
+                  <TextBlock Text="Rolling throughput (current depot)" FontWeight="SemiBold"/>
+                  <StackPanel Orientation="Horizontal" Spacing="16">
+                    <TextBlock Foreground="#478BE6" Text="● CDN"/>
+                    <TextBlock Foreground="#21A67A" Text="● Written"/>
+                  </StackPanel>
+                  <local:ThroughputChart Samples="{Binding Dashboard.Samples}" Height="140" ClipToBounds="True"/>
+                  <TextBlock Text="{Binding Dashboard.ChartScale}" Classes="caption"/>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <Border Classes="panel" IsVisible="{Binding Dashboard.ShowDepot}">
+              <StackPanel Spacing="8">
+                <TextBlock Text="Local data and validation" Classes="section"/>
+                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="12">
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="Reused bytes" Classes="caption"/>
+                    <TextBlock Text="{Binding Dashboard.ReuseText}" FontWeight="SemiBold"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock Text="{Binding Dashboard.RemainingLabel}" Classes="caption"/>
+                    <TextBlock Text="{Binding Dashboard.NeededText}" FontWeight="SemiBold"/>
+                  </StackPanel>
+                  <StackPanel Grid.Row="1" Spacing="4">
+                    <TextBlock Text="Checksum read / rate" Classes="caption"/>
+                    <TextBlock Text="{Binding Dashboard.ChecksumText}"/>
+                  </StackPanel>
+                  <StackPanel Grid.Row="1" Grid.Column="1" IsVisible="{Binding Dashboard.IsPreparing}" Spacing="4">
+                    <TextBlock Text="Undecided bytes" Classes="caption"/>
+                    <TextBlock Text="{Binding Dashboard.UndecidedText}"/>
+                  </StackPanel>
+                </Grid>
+              </StackPanel>
+            </Border>
+            <Border Classes="panel" IsVisible="{Binding Dashboard.ShowTransfer}">
+              <StackPanel Spacing="10">
+                <TextBlock Text="Active files (up to 20)" Classes="section"/>
+                <ItemsControl ItemsSource="{Binding Dashboard.ActiveFiles}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="local:ActiveDownloadFile">
+                      <StackPanel Spacing="4" Margin="0,0,0,10">
+                        <TextBlock Text="{Binding Path}" TextTrimming="CharacterEllipsis"/>
+                        <ProgressBar Minimum="0" Maximum="100" Value="{Binding Percent}" Height="5"/>
+                        <TextBlock Text="{Binding Detail}" Classes="caption"/>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+            <Border Classes="panel" IsVisible="{Binding Dashboard.ShowDepot}">
+              <StackPanel Spacing="8">
+                <TextBlock Text="Network diagnostics" Classes="section"/>
+                <TextBlock Text="{Binding Dashboard.RetryText}" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding Dashboard.HttpErrors, StringFormat='HTTP errors: {0}'}"/>
+                <TextBlock Text="{Binding Dashboard.LastRetry}" TextWrapping="Wrap" Classes="caption"/>
+              </StackPanel>
+            </Border>
+            <Border Classes="panel" IsVisible="{Binding Dashboard.HasSummary}">
+              <StackPanel Spacing="8">
+                <TextBlock Text="Application transfer summary" Classes="section"/>
+                <TextBlock Text="{Binding Dashboard.SummaryData}" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding Dashboard.SummaryTime}" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding Dashboard.SummaryRate}" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding Dashboard.SummaryPeaks}" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding Dashboard.SummaryValidation}" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding Dashboard.SummaryCounts}" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding Dashboard.RetryText}" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding Dashboard.HttpErrors, StringFormat='HTTP errors: {0}'}"/>
+                <TextBlock Text="Final job status is determined by the protocol result and process exit code." Classes="caption" TextWrapping="Wrap"/>
+              </StackPanel>
+            </Border>
           </StackPanel>
-        </Border>
-        <Border Classes="panel">
-          <StackPanel Spacing="10">
-            <TextBlock Text="Diagnostics" Classes="section"/>
-            <TextBlock Text="Latest 250 lines, in memory only." Classes="caption"/>
-            <TextBox Text="{Binding LogText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
-                     TextWrapping="NoWrap" FontFamily="monospace" FontSize="12" Height="220"
-                     ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
-          </StackPanel>
-        </Border>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="Diagnostics">
+        <Grid RowDefinitions="Auto,*" Margin="12">
+          <TextBlock Text="Latest 250 lines, in memory only." Classes="caption" Margin="0,0,0,8"/>
+          <TextBox Grid.Row="1" Text="{Binding LogText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
+                   TextWrapping="NoWrap" FontFamily="monospace" FontSize="12"
+                   ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+        </Grid>
+      </TabItem>
+    </TabControl>
+    <Border Grid.Row="2" Padding="20,12" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
+      <StackPanel Spacing="7">
+        <TextBlock Text="{Binding Status}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <ProgressBar Minimum="0" Maximum="100" Value="{Binding Percent}" IsIndeterminate="{Binding Indeterminate}" Height="5"/>
+        <WrapPanel Orientation="Horizontal">
+          <Button Content="Start download / resume" Classes="accent" IsEnabled="{Binding CanEdit}" Click="StartDownload" Margin="0,0,8,4"/>
+          <Button Content="Query build" IsEnabled="{Binding CanEdit}" Click="QueryBuild" Margin="0,0,8,4"/>
+          <Button Content="Cancel" IsEnabled="{Binding CanCancel}" Click="CancelDownload" Margin="0,0,8,4"/>
+          <Button Content="Force stop" IsEnabled="{Binding CanForceStop}" Click="ForceStop" Margin="0,0,8,4"/>
+        </WrapPanel>
+        <TextBlock Text="GUI-04 · Cancel then restart the same job to resume. Force stop may require revalidation." Classes="caption" TextWrapping="Wrap"/>
       </StackPanel>
-    </ScrollViewer>
-    <Border Grid.Row="2" Padding="24,10" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
-      <TextBlock Text="Desktop preview · GUI-03 · Frontend protocol v1 · CLI remains independent" Classes="caption"/>
     </Border>
   </Grid>
 </Window>
