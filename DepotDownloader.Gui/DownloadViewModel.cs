@@ -8,7 +8,7 @@ using QRCoder;
 
 namespace DepotDownloader.Gui;
 
-public sealed class DownloadViewModel : INotifyPropertyChanged
+public sealed partial class DownloadViewModel : INotifyPropertyChanged, IDisposable
 {
     private readonly DownloaderProcess downloader = new();
     private readonly object logGate = new();
@@ -50,6 +50,7 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
     {
         logTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         logTimer.Tick += (_, _) => RefreshLog();
+        InitializeWorkspace();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -111,7 +112,8 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
             if (Set(ref isBusy, value)) RaiseAvailability();
         }
     }
-    public bool CanEdit => !IsBusy;
+    public bool CanEdit => !IsBusy && !queueRunning;
+    public bool CanStart => CanEdit && WorkspaceAvailable;
     public bool CanCancel => IsBusy && !cancelRequested;
     public bool CanForceStop => IsBusy && cancelRequested;
 
@@ -119,7 +121,7 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
 
     public async Task StartAsync(bool listBuilds = false)
     {
-        if (IsBusy) return;
+        if (!CanStart) return;
         DownloadRequest request;
         try
         {
@@ -131,6 +133,21 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
             return;
         }
 
+        if (listBuilds)
+        {
+            await RunJobAsync(request);
+            return;
+        }
+
+        var job = QueueJob.Create(DefaultJobName(request), request);
+        if (!Commit(workspace with { Jobs = [.. workspace.Jobs, job] })) return;
+        await RunRecordedJobAsync(job);
+    }
+
+    private async Task<QueueStatus> RunJobAsync(DownloadRequest request)
+    {
+        var listBuilds = request.ListBuilds;
+        var outcome = QueueStatus.Failed;
         lock (logGate)
         {
             diagnostics.Clear();
@@ -162,6 +179,12 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
                 _ => Status.StartsWith("Steam authentication", StringComparison.Ordinal) || Status.StartsWith("Steam rejected", StringComparison.Ordinal) ? Status :
                     $"Download failed (exit code {result.ExitCode}). See diagnostics."
             };
+            outcome = result.Status switch
+            {
+                "completed" => QueueStatus.Completed,
+                "cancelled" => QueueStatus.Cancelled,
+                _ => QueueStatus.Failed
+            };
             if (result.ExitCode == 0)
                 Percent = 100;
             Dashboard = Dashboard.End(result.Status switch
@@ -174,6 +197,7 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
         catch (Exception ex)
         {
             // A missing or invalid terminal result is never counted as success.
+            outcome = forceStopped ? QueueStatus.Interrupted : QueueStatus.Failed;
             Dashboard = Dashboard.End(forceStopped ? "Force stopped" : "Failed");
             Status = forceStopped ? "Force stopped. Revalidation may be required." :
                 $"Downloader did not complete: {ex.GetType().Name}. See diagnostics and check the CLI path.";
@@ -187,11 +211,13 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
             cancelRequested = false;
             IsBusy = false;
         }
+        return outcome;
     }
 
     public async Task CancelAsync()
     {
         if (!CanCancel) return;
+        queueStopRequested = true;
         cancelRequested = true;
         Dashboard = Dashboard.End("Cancelling");
         ResetAuthentication();
@@ -520,7 +546,7 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
 
     private void RaiseAvailability()
     {
-        foreach (var name in new[] { nameof(CanEdit), nameof(CanCancel), nameof(CanForceStop), nameof(CanRespond) })
+        foreach (var name in new[] { nameof(CanEdit), nameof(CanStart), nameof(CanCancel), nameof(CanForceStop), nameof(CanRespond), nameof(CanManageWorkspace), nameof(CanRunQueue), nameof(CanUseProfile), nameof(CanUseJob), nameof(CanRetryJob), nameof(CanMoveJob), nameof(CanRemoveJob) })
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }
 }
