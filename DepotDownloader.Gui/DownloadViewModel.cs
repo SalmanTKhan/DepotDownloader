@@ -256,13 +256,14 @@ public sealed partial class DownloadViewModel : INotifyPropertyChanged, IDisposa
         if (LoginModeIndex is < 0 or > 2)
             throw new ArgumentException("Select a Steam sign-in method.");
         var login = (LoginMode)LoginModeIndex;
-        var account = Username.Trim();
+        var account = login == LoginMode.Account ? Username.Trim() : "";
         if (login == LoginMode.Account && (string.IsNullOrWhiteSpace(account) || account.StartsWith('-') || account.Any(char.IsWhiteSpace) || account.Any(char.IsControl)))
             throw new ArgumentException("Enter a valid Steam account name (not your display name).");
 
+        var remember = login != LoginMode.Anonymous && RememberSession;
         // Build queries use only app and branch plus authentication, even when a download form is filled.
         if (listBuilds)
-            return new DownloadRequest(cli, app, null, null, "", selectedBranch, 8, false, false, true, login, account, RememberSession);
+            return new DownloadRequest(cli, app, null, null, "", selectedBranch, 8, false, false, true, login, account, remember);
 
         uint? depot = null;
         if (!string.IsNullOrWhiteSpace(DepotId))
@@ -291,7 +292,7 @@ public sealed partial class DownloadViewModel : INotifyPropertyChanged, IDisposa
         var destination = Path.GetFullPath(Directory.Trim());
         if (File.Exists(destination))
             throw new ArgumentException("The installation directory points to a file.");
-        return new DownloadRequest(cli, app, depot, manifest, destination, selectedBranch, workers, Validate, ManifestOnly, false, login, account, RememberSession);
+        return new DownloadRequest(cli, app, depot, manifest, destination, selectedBranch, workers, Validate, ManifestOnly, false, login, account, remember);
     }
 
     private void HandleEvent(JsonElement item)
