@@ -794,9 +794,13 @@ namespace DepotDownloader
                     ulong manifestRequestCode = 0;
                     var manifestRequestCodeExpiration = DateTime.MinValue;
 
+                    var backoff = new Backoff();
+
                     do
                     {
                         cts.Token.ThrowIfCancellationRequested();
+
+                        backoff.RecordAttempt();
 
                         Server connection = null;
 
@@ -850,7 +854,7 @@ namespace DepotDownloader
                         }
                         catch (TaskCanceledException)
                         {
-                            Console.WriteLine("Connection timeout downloading depot manifest {0} {1}. Retrying.", depot.DepotId, depot.ManifestId);
+                            Console.WriteLine("Connection timeout downloading depot manifest {0} {1}", depot.DepotId, depot.ManifestId);
                         }
                         catch (SteamKitWebRequestException e)
                         {
@@ -878,7 +882,7 @@ namespace DepotDownloader
                                 break;
                             }
 
-                            Console.WriteLine("Encountered error downloading depot manifest {0} {1}: {2}", depot.DepotId, depot.ManifestId, e.StatusCode);
+                            Console.WriteLine("Encountered HTTP {2:D} ({2:G}) for depot manifest {0} {1}.", depot.DepotId, depot.ManifestId, e.StatusCode);
                         }
                         catch (OperationCanceledException)
                         {
@@ -887,7 +891,12 @@ namespace DepotDownloader
                         catch (Exception e)
                         {
                             cdnPool.ReturnBrokenConnection(connection);
-                            Console.WriteLine("Encountered error downloading manifest for depot {0} {1}: {2}", depot.DepotId, depot.ManifestId, e.Message);
+                            Console.WriteLine("Error downloading manifest for depot {0} {1}: {2}", depot.DepotId, depot.ManifestId, e.Message);
+                        }
+
+                        if (newManifest == null)
+                        {
+                            await backoff.DelayAsync(cts.Token).ConfigureAwait(false);
                         }
                     } while (newManifest == null);
 
@@ -1243,9 +1252,12 @@ namespace DepotDownloader
 
             try
             {
+                var backoff = new Backoff();
                 do
                 {
                     cts.Token.ThrowIfCancellationRequested();
+
+                    backoff.RecordAttempt();
 
                     Server connection = null;
 
@@ -1301,7 +1313,7 @@ namespace DepotDownloader
                             break;
                         }
 
-                        Console.WriteLine("Encountered error downloading chunk {0}: {1}", chunkID, e.StatusCode);
+                        Console.WriteLine("Encountered HTTP {1:D} ({1:G}) for chunk {0}.", chunkID, e.StatusCode);
                     }
                     catch (OperationCanceledException)
                     {
@@ -1310,7 +1322,12 @@ namespace DepotDownloader
                     catch (Exception e)
                     {
                         cdnPool.ReturnBrokenConnection(connection);
-                        Console.WriteLine("Encountered unexpected error downloading chunk {0}: {1}", chunkID, e.Message);
+                        Console.WriteLine("Error downloading chunk {0}: {1}", chunkID, e.Message);
+                    }
+
+                    if (written == 0)
+                    {
+                        await backoff.DelayAsync(cts.Token).ConfigureAwait(false);
                     }
                 } while (written == 0);
 
