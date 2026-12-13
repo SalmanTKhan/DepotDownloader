@@ -1,0 +1,100 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:DepotDownloader.Gui"
+        x:Class="DepotDownloader.Gui.MainWindow"
+        x:DataType="local:DownloadViewModel"
+        Title="DepotDownloader — Desktop"
+        Width="1080" Height="790" MinWidth="740" MinHeight="580">
+  <Grid RowDefinitions="Auto,*,Auto">
+    <Border Grid.Row="0" Padding="24,18" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
+      <StackPanel Spacing="4">
+        <TextBlock Text="DepotDownloader" FontSize="27" FontWeight="Bold" />
+        <TextBlock Text="Download and preserve Steam depot content" Classes="caption"/>
+      </StackPanel>
+    </Border>
+    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="24" Spacing="16">
+        <Border Classes="panel">
+          <StackPanel Spacing="14" IsEnabled="{Binding CanEdit}">
+            <TextBlock Text="Download configuration" Classes="section"/>
+            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="5">
+              <TextBlock Text="DepotDownloader CLI" Classes="caption" Grid.ColumnSpan="2"/>
+              <TextBox Grid.Row="1" Text="{Binding CliPath, Mode=TwoWay}" Watermark="Path to executable or DLL"/>
+              <Button Grid.Row="1" Grid.Column="1" Content="Browse..." Click="BrowseCli"/>
+            </Grid>
+            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="12">
+              <StackPanel Spacing="5">
+                <TextBlock Text="App ID" Classes="caption"/>
+                <TextBox Text="{Binding AppId, Mode=TwoWay}" Watermark="372000"/>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="5">
+                <TextBlock Text="Depot ID (optional)" Classes="caption"/>
+                <TextBox Text="{Binding DepotId, Mode=TwoWay}" Watermark="372001"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2" Spacing="5">
+                <TextBlock Text="Manifest ID (optional)" Classes="caption"/>
+                <TextBox Text="{Binding ManifestId, Mode=TwoWay}" Watermark="1475582979936908023"/>
+              </StackPanel>
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="5">
+              <TextBlock Text="Installation directory" Classes="caption" Grid.ColumnSpan="2"/>
+              <TextBox Grid.Row="1" Text="{Binding Directory, Mode=TwoWay}" Watermark="Select or enter a folder"/>
+              <Button Grid.Row="1" Grid.Column="1" Content="Browse..." Click="BrowseFolder"/>
+            </Grid>
+            <TextBlock Text="Existing content may be updated or removed in place. Choose a separate folder to preserve another version."
+                       TextWrapping="Wrap" Classes="caption"/>
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+              <StackPanel Spacing="5">
+                <TextBlock Text="Branch" Classes="caption"/>
+                <TextBox Text="{Binding Branch, Mode=TwoWay}"/>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="5">
+                <TextBlock Text="Concurrent chunks (1–128)" Classes="caption"/>
+                <TextBox Text="{Binding MaxDownloads, Mode=TwoWay}"/>
+              </StackPanel>
+            </Grid>
+            <WrapPanel Orientation="Horizontal">
+              <CheckBox Content="Validate existing files" IsChecked="{Binding Validate, Mode=TwoWay}" Margin="0,0,16,0"/>
+              <CheckBox Content="Manifest only" IsChecked="{Binding ManifestOnly, Mode=TwoWay}"/>
+            </WrapPanel>
+            <Border BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="1" CornerRadius="6" Padding="12">
+              <StackPanel Spacing="4">
+                <TextBlock Text="Steam session: anonymous" FontWeight="SemiBold"/>
+                <TextBlock Text="GUI-02 supports anonymous jobs. Account sign-in and QR authentication are coming in GUI-03."
+                           TextWrapping="Wrap" Classes="caption"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </Border>
+        <Border Classes="panel">
+          <StackPanel Spacing="10">
+            <TextBlock Text="Current job" Classes="section"/>
+            <TextBlock Text="{Binding Status}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <ProgressBar Minimum="0" Maximum="100" Value="{Binding Percent}" IsIndeterminate="{Binding Indeterminate}" Height="8"/>
+            <TextBlock Text="{Binding ProgressText}" TextWrapping="Wrap"/>
+            <WrapPanel Orientation="Horizontal">
+              <Button Content="Start download" Classes="accent" IsEnabled="{Binding CanEdit}" Click="StartDownload" Margin="0,0,8,4"/>
+              <Button Content="Query build" IsEnabled="{Binding CanEdit}" Click="QueryBuild" Margin="0,0,8,4"/>
+              <Button Content="Cancel" IsEnabled="{Binding CanCancel}" Click="CancelDownload" Margin="0,0,8,4"/>
+              <Button Content="Force stop" IsEnabled="{Binding CanForceStop}" Click="ForceStop" Margin="0,0,8,4"/>
+            </WrapPanel>
+            <TextBlock Text="Cancellation is cooperative. Force stopping may require revalidation on the next run."
+                       Classes="caption" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Border>
+        <Border Classes="panel">
+          <StackPanel Spacing="10">
+            <TextBlock Text="Diagnostics" Classes="section"/>
+            <TextBlock Text="Latest 250 lines, in memory only." Classes="caption"/>
+            <TextBox Text="{Binding LogText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
+                     TextWrapping="NoWrap" FontFamily="monospace" FontSize="12" Height="220"
+                     ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Row="2" Padding="24,10" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
+      <TextBlock Text="Desktop preview · GUI-02 · Frontend protocol v1 · CLI remains independent" Classes="caption"/>
+    </Border>
+  </Grid>
+</Window>

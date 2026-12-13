@@ -1,9 +1,9 @@
 DepotDownloader
 ===============
 
-Steam depot downloader utilizing the SteamKit2 library. Supports .NET 8.0
+Steam depot downloader utilizing the SteamKit2 library. This fork targets .NET 10.0.
 
-This program must be run from a console, it has no GUI.
+The CLI is the primary application. This fork also includes an optional Avalonia desktop preview; see [desktop frontend setup](docs/desktop-frontend.md).
 
 ## Installation
 
