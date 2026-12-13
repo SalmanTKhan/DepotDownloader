@@ -153,7 +153,7 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
             {
                 "completed" => listBuilds ? "Build query completed." : request.ManifestOnly ? "Manifest query completed." : "Download completed.",
                 "cancelled" => "Cancelled. Start the same download to resume.",
-                _ => Status.StartsWith("Steam rejected", StringComparison.Ordinal) ? Status :
+                _ => Status.StartsWith("Steam authentication", StringComparison.Ordinal) || Status.StartsWith("Steam rejected", StringComparison.Ordinal) ? Status :
                     $"Download failed (exit code {result.ExitCode}). See diagnostics."
             };
             if (result.ExitCode == 0)
@@ -274,18 +274,25 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
                 ResetAuthentication();
                 authenticated = true;
                 Volatile.Write(ref suppressAuthDiagnostics, false);
-                Status = "Connected to Steam.";
+                var accountName = item.TryGetProperty("accountName", out var account) ? account.GetString() : null;
+                if (!string.IsNullOrWhiteSpace(accountName))
+                    Username = accountName;
+                Status = string.IsNullOrWhiteSpace(accountName) ? "Connected to Steam." : $"Connected to Steam as {accountName}.";
                 break;
             case "auth_failed":
                 ResetAuthentication();
-                AuthMessage = item.TryGetProperty("reason", out var reason) && reason.GetString() == "token_rejected"
-                    ? "Steam rejected the remembered session. Start again with Remember session off, or choose QR login."
-                    : "Steam authentication failed.";
+                AuthMessage = (item.TryGetProperty("reason", out var reason) ? reason.GetString() : null) switch
+                {
+                    "token_rejected" => "Steam rejected the remembered session. Start again with Remember session off, or choose QR login.",
+                    "service_unavailable" => "Steam authentication service is temporarily unavailable. Try again later.",
+                    _ => "Steam authentication failed. Check your credentials or try QR login."
+                };
                 // Keep the safe, structured explanation in the status, not raw logs.
                 Status = AuthMessage;
                 break;
             case "prompt":
-                if (authenticated) break;
+                authenticated = false;
+                Volatile.Write(ref suppressAuthDiagnostics, true);
                 ShowPrompt(item);
                 break;
             case "qr_challenge":
