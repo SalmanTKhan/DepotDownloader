@@ -21,6 +21,33 @@ if (args.Contains("-json"))
         Emit(new { v = 1, seq = 2, type = "result", exitCode = 130, status = "cancelled" });
         return 130;
     }
+    if (app == "6")
+    {
+        if (!args.Contains("-username") || args[Array.IndexOf(args, "-username") + 1] != "test-account" ||
+            !args.Contains("-remember-password") || args.Contains("-password") || args.Contains("-qr"))
+            return 1;
+        Emit(new { v = 1, seq = 2, type = "prompt", requestId = 1, kind = "password" });
+        using var password = JsonDocument.Parse(Console.ReadLine() ?? "{}");
+        if (!ResponseMatches(password.RootElement, 1, "dummy password"))
+            return 1;
+        Emit(new { v = 1, seq = 3, type = "prompt", requestId = 2, kind = "device_code" });
+        using var guard = JsonDocument.Parse(Console.ReadLine() ?? "{}");
+        if (!ResponseMatches(guard.RootElement, 2, "ABCDE"))
+            return 1;
+        Emit(new { v = 1, seq = 4, type = "authenticated", accountName = "test-account" });
+        Emit(new { v = 1, seq = 5, type = "result", exitCode = 0, status = "completed" });
+        return 0;
+    }
+    if (app == "7")
+    {
+        if (!args.Contains("-qr") || args.Contains("-username") || args.Contains("-remember-password"))
+            return 1;
+        Emit(new { v = 1, seq = 2, type = "qr_challenge", url = "https://example.invalid/first" });
+        Emit(new { v = 1, seq = 3, type = "qr_challenge", url = "https://example.invalid/second" });
+        Emit(new { v = 1, seq = 4, type = "authenticated", accountName = "test-account" });
+        Emit(new { v = 1, seq = 5, type = "result", exitCode = 0, status = "completed" });
+        return 0;
+    }
     if (app == "4")
         return 0; // A process exit without a result is not a completed job.
     if (app == "5")
@@ -79,9 +106,30 @@ foreach (var app in new uint[] { 3, 4, 5 })
     Require(rejected, $"invalid protocol scenario {app}");
 }
 Console.WriteLine("PASS: malformed output, missing terminal result and exit-code mismatch rejected");
+var loginRequest = Request(6) with { Login = LoginMode.Account, Username = "test-account", RememberSession = true };
+var login = await client.RunAsync(loginRequest, async item =>
+{
+    if (item.GetProperty("type").GetString() != "prompt") return;
+    var id = item.GetProperty("requestId").GetInt64();
+    Require(await client.RespondAsync(id, id == 1 ? "dummy password" : "ABCDE"), "auth response");
+}, _ => { }).WaitAsync(TimeSpan.FromSeconds(15));
+Require(login.ExitCode == 0, "password and Steam Guard prompts");
+var qrCount = 0;
+var qr = await client.RunAsync(Request(7) with { Login = LoginMode.Qr }, item =>
+{
+    if (item.GetProperty("type").GetString() == "qr_challenge") qrCount++;
+    return Task.CompletedTask;
+}, _ => { }).WaitAsync(TimeSpan.FromSeconds(15));
+Require(qr.ExitCode == 0 && qrCount == 2, "QR refresh");
+Require(!((Request(1) with { RememberSession = true }).Arguments()).Contains("-remember-password"), "anonymous remember flag ignored");
+Console.WriteLine("PASS: password and Steam Guard responses, QR refresh events and authentication argument isolation");
 Console.WriteLine("GUI process smoke: PASS");
 return 0;
 
+static bool ResponseMatches(JsonElement value, long id, string secret) =>
+    value.GetProperty("type").GetString() == "response" &&
+    value.GetProperty("requestId").GetInt64() == id &&
+    value.GetProperty("value").GetString() == secret;
 static void Emit<T>(T item) => Console.WriteLine(JsonSerializer.Serialize(item));
 static void Require(bool condition, string name)
 {

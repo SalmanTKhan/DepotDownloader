@@ -59,8 +59,19 @@
             </WrapPanel>
             <Border BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" BorderThickness="1" CornerRadius="6" Padding="12">
               <StackPanel Spacing="4">
-                <TextBlock Text="Steam session: anonymous" FontWeight="SemiBold"/>
-                <TextBlock Text="GUI-02 supports anonymous jobs. Account sign-in and QR authentication are coming in GUI-03."
+                <TextBlock Text="Steam authentication" FontWeight="SemiBold"/>
+                <ComboBox SelectedIndex="{Binding LoginModeIndex, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                  <ComboBoxItem Content="Anonymous"/>
+                  <ComboBoxItem Content="Steam account"/>
+                  <ComboBoxItem Content="Steam Mobile QR code"/>
+                </ComboBox>
+                <StackPanel IsVisible="{Binding ShowUsername}" Spacing="4">
+                  <TextBlock Text="Steam account name" Classes="caption"/>
+                  <TextBox Text="{Binding Username, Mode=TwoWay}" Watermark="Account name (not display name)"/>
+                </StackPanel>
+                <CheckBox Content="Remember session on this computer" IsVisible="{Binding ShowRememberSession}"
+                          IsChecked="{Binding RememberSession, Mode=TwoWay}"/>
+                <TextBlock Text="Passwords and Steam Guard codes are requested only when needed. Remembered sessions use the CLI account store."
                            TextWrapping="Wrap" Classes="caption"/>
               </StackPanel>
             </Border>
@@ -69,6 +80,18 @@
         <Border Classes="panel">
           <StackPanel Spacing="10">
             <TextBlock Text="Current job" Classes="section"/>
+            <TextBlock Text="{Binding AuthMessage}" IsVisible="{Binding ShowAuthMessage}" TextWrapping="Wrap"/>
+            <Border x:Name="QrPanel" IsVisible="{Binding HasQr}" Background="White" Padding="12" CornerRadius="6" HorizontalAlignment="Center">
+              <Image Source="{Binding QrImage}" Width="248" Height="248" Stretch="Uniform"/>
+            </Border>
+            <Border x:Name="AuthPromptPanel" IsVisible="{Binding HasPrompt}" BorderThickness="1" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" Padding="12" CornerRadius="6">
+              <StackPanel Spacing="8">
+                <TextBlock Text="{Binding PromptMessage}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                <TextBox x:Name="SecretInput" PasswordChar="●" IsUndoEnabled="False" Watermark="Password or Steam Guard code"
+                         IsEnabled="{Binding CanRespond}" KeyDown="SecretKeyDown"/>
+                <Button Content="Submit" Classes="accent" IsEnabled="{Binding CanRespond}" Click="SubmitSecret"/>
+              </StackPanel>
+            </Border>
             <TextBlock Text="{Binding Status}" FontWeight="SemiBold" TextWrapping="Wrap"/>
             <ProgressBar Minimum="0" Maximum="100" Value="{Binding Percent}" IsIndeterminate="{Binding Indeterminate}" Height="8"/>
             <TextBlock Text="{Binding ProgressText}" TextWrapping="Wrap"/>
@@ -94,7 +117,7 @@
       </StackPanel>
     </ScrollViewer>
     <Border Grid.Row="2" Padding="24,10" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
-      <TextBlock Text="Desktop preview · GUI-02 · Frontend protocol v1 · CLI remains independent" Classes="caption"/>
+      <TextBlock Text="Desktop preview · GUI-03 · Frontend protocol v1 · CLI remains independent" Classes="caption"/>
     </Border>
   </Grid>
 </Window>

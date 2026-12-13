@@ -1,6 +1,6 @@
-# Optional desktop frontend (GUI-02)
+# Optional desktop frontend (GUI-03)
 
-The Avalonia desktop preview targets .NET 10 and pins Avalonia 11.3.23. It
+The Avalonia desktop preview targets .NET 10 and pins Avalonia 11.3.23 and QRCoder 1.9.0. It
 is a separate executable using the CLI's [frontend protocol](frontend-protocol.md).
 The root DepotDownloader.sln intentionally contains only the CLI. Desktop
 dependencies are not required for CLI builds or publishing.
@@ -8,17 +8,36 @@ dependencies are not required for CLI builds or publishing.
 ## Build and run from the repository root
 
     dotnet build -c Release
-    dotnet build DepotDownloader.Gui/DepotDownloader.Gui.csproj -c Release
-    dotnet run --project DepotDownloader.Gui/DepotDownloader.Gui.csproj -c Release --no-build
+    dotnet run --project DepotDownloader.Gui/DepotDownloader.Gui.csproj -c Release
+
+The second command builds the GUI and launches it. The root build only builds
+the CLI; do not use --no-build until the desktop project has been built.
+Alternatively, build the GUI separately and launch its generated executable.
 
 The frontend looks for a bundled CLI beside its executable first, then searches
 for the sibling project's Debug or Release output. You can also browse to a CLI
 executable or DepotDownloader.dll built from dev (GUI-01 or later). A DLL requires
 the dotnet host on PATH or DOTNET_HOST_PATH.
 
-For now the GUI supports anonymous sessions, single app/depot/manifest jobs,
-build queries, manifest-only requests and checksum validation. GUI-03 will add
-account login and QR/Steam Guard prompts. GUI-04 will add the detailed dashboard.
+The GUI supports anonymous, Steam account and Steam Mobile QR login for single
+app/depot/manifest jobs, build queries, manifest-only requests and checksum
+validation. GUI-04 will add the detailed dashboard.
+
+Select Steam account and enter your account name. The CLI requests a password
+or Steam Guard code only when needed. Alternatively select Steam Mobile QR code
+and scan the displayed, automatically refreshed challenge in the mobile app.
+Remember session is opt-in; new tokens and guard data are saved by the existing
+CLI account store only when selected for a frontend job. This does not erase
+previously remembered sessions. To reuse a remembered QR session, select Steam
+account, use the account name returned on login, and enable Remember session.
+If a remembered token is rejected, explicitly retry with remembering disabled
+or use QR. No automatic password fallback is attempted.
+
+Password and code input is masked and cleared after submission or cancellation;
+responses are sent through the private stdin pipe, not command arguments. The
+GUI does not persist raw protocol events or QR challenge URLs. During account
+authentication, raw diagnostics are suppressed; structured failure messages are
+shown instead. The existing CLI account store is not an OS credential vault.
 The CLI continues to support its normal authentication and multi-manifest modes.
 
 The form accepts unsigned 64-bit manifest IDs without loss of precision. A
@@ -40,7 +59,8 @@ The diagnostics panel holds the latest 250 lines in memory, not on disk.
 This standalone console harness does not reference Avalonia or SteamKit and
 uses a simulated CLI child. It exercises exact argument passing (including
 64-bit IDs and spaces), ordered event handling, concurrent stderr draining,
-cooperative cancellation and rejection of invalid/missing terminal results
+cooperative cancellation, password/Steam Guard responses, QR refresh events,
+authentication argument isolation and rejection of invalid/missing terminal results
 or exit-code mismatches.
 
 ## Manual desktop verification
@@ -48,8 +68,9 @@ or exit-code mismatches.
 1. Build and launch the CLI and frontend separately.
 2. Check that the CLI path is auto-detected or can be selected manually.
 3. Verify App ID, Depot ID, Manifest ID, branch, folder and worker validation.
-4. Select a directory with spaces. Use an app accessible to anonymous Steam
-   accounts, or use Query build to test metadata lookup.
+4. Select a directory with spaces. Test anonymous metadata lookup and account
+   or QR authentication using an app you can access. Check password, Steam Guard,
+   QR refresh, remembered-session reuse and cancellation during authentication.
 5. Verify progress updates and that the form is disabled during a job.
 6. Cancel an active job, confirm it exits, then start another.
 7. Verify a failed process is never presented as a successful download.

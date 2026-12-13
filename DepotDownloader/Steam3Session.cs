@@ -464,7 +464,10 @@ namespace DepotDownloader
                         }
                         catch (Exception ex)
                         {
-                            Console.Error.WriteLine("Failed to authenticate with Steam: " + ex.Message);
+                            if (FrontendProtocol.Enabled)
+                                FrontendProtocol.Emit("auth_failed", w => w.WriteString("reason", "authentication_failed"));
+                            else
+                                Console.Error.WriteLine("Failed to authenticate with Steam: " + ex.Message);
                             Abort(false);
                             return;
                         }
@@ -501,7 +504,10 @@ namespace DepotDownloader
                         }
                         catch (Exception ex)
                         {
-                            Console.Error.WriteLine("Failed to authenticate with Steam: " + ex.Message);
+                            if (FrontendProtocol.Enabled)
+                                FrontendProtocol.Emit("auth_failed", w => w.WriteString("reason", "authentication_failed"));
+                            else
+                                Console.Error.WriteLine("Failed to authenticate with Steam: " + ex.Message);
                             Abort(false);
                             return;
                         }
@@ -518,22 +524,21 @@ namespace DepotDownloader
                         logonDetails.Password = null;
                         logonDetails.AccessToken = result.RefreshToken;
 
-                        if (result.NewGuardData != null)
+                        // Keep legacy CLI persistence behavior; frontend jobs persist newly
+                        // acquired credentials only when the user explicitly opts in.
+                        if (!FrontendProtocol.Enabled || ContentDownloader.Config.RememberPassword)
                         {
-                            AccountSettingsStore.Instance.GuardData[result.AccountName] = result.NewGuardData;
+                            if (result.NewGuardData != null)
+                                AccountSettingsStore.Instance.GuardData[result.AccountName] = result.NewGuardData;
+                            else
+                                AccountSettingsStore.Instance.GuardData.Remove(result.AccountName);
+
+                            AccountSettingsStore.Instance.LoginTokens[result.AccountName] = result.RefreshToken;
+                            AccountSettingsStore.Save();
 
                             if (ContentDownloader.Config.UseQrCode)
-                            {
                                 Console.WriteLine($"Success! Next time you can login with -username {result.AccountName} -remember-password instead of -qr.");
-                            }
                         }
-                        else
-                        {
-                            AccountSettingsStore.Instance.GuardData.Remove(result.AccountName);
-                        }
-
-                        AccountSettingsStore.Instance.LoginTokens[result.AccountName] = result.RefreshToken;
-                        AccountSettingsStore.Save();
                     }
                     catch (TaskCanceledException)
                     {
@@ -541,7 +546,10 @@ namespace DepotDownloader
                     }
                     catch (Exception ex)
                     {
-                        Console.Error.WriteLine("Failed to authenticate with Steam: " + ex.Message);
+                        if (FrontendProtocol.Enabled)
+                                FrontendProtocol.Emit("auth_failed", w => w.WriteString("reason", "authentication_failed"));
+                            else
+                                Console.Error.WriteLine("Failed to authenticate with Steam: " + ex.Message);
                         Abort(false);
                         return;
                     }
@@ -631,6 +639,7 @@ namespace DepotDownloader
                     AccountSettingsStore.Save();
 
                     // TODO: Handle gracefully by falling back to password prompt?
+                    FrontendProtocol.Emit("auth_failed", w => w.WriteString("reason", "token_rejected"));
                     Console.WriteLine($"Access token was rejected ({loggedOn.Result}).");
                     Abort(false);
                     return;
@@ -663,6 +672,7 @@ namespace DepotDownloader
 
             if (loggedOn.Result == EResult.ServiceUnavailable)
             {
+                FrontendProtocol.Emit("auth_failed", w => w.WriteString("reason", "service_unavailable"));
                 Console.WriteLine("Unable to login to Steam3: {0}", loggedOn.Result);
                 Abort(false);
 
@@ -671,6 +681,7 @@ namespace DepotDownloader
 
             if (loggedOn.Result != EResult.OK)
             {
+                FrontendProtocol.Emit("auth_failed", w => w.WriteString("reason", "authentication_failed"));
                 Console.WriteLine("Unable to login to Steam3: {0}", loggedOn.Result);
                 Abort();
 
