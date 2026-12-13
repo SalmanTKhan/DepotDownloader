@@ -110,9 +110,9 @@
                 <TextBlock Text="{Binding ProgressText}" TextWrapping="Wrap"/>
                 <ProgressBar Minimum="0" Maximum="100" Value="{Binding Percent}" IsIndeterminate="{Binding Indeterminate}" Height="8"/>
                 <StackPanel IsVisible="{Binding Dashboard.ShowDepot}" Spacing="4">
-                  <TextBlock Text="{Binding Dashboard.DepotProgress}" Classes="caption"/>
+                  <TextBlock Text="{Binding Dashboard.DepotProgressLabel}" Classes="caption"/>
                   <ProgressBar Minimum="0" Maximum="100" Value="{Binding Dashboard.DepotPercent}" Height="5"/>
-                  <TextBlock Text="{Binding Dashboard.AppProgress}" Classes="caption"/>
+                  <TextBlock Text="{Binding Dashboard.AppProgress, StringFormat='Application installed: {0}'}" Classes="caption"/>
                   <ProgressBar Minimum="0" Maximum="100" Value="{Binding Dashboard.AppPercent}" Height="5"/>
                 </StackPanel>
               </StackPanel>
@@ -222,6 +222,8 @@
                 <TextBlock Text="{Binding Dashboard.SummaryData}" TextWrapping="Wrap"/>
                 <TextBlock Text="{Binding Dashboard.SummaryTime}" TextWrapping="Wrap"/>
                 <TextBlock Text="{Binding Dashboard.SummaryRate}" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding Dashboard.SummaryPeaks}" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding Dashboard.SummaryValidation}" TextWrapping="Wrap"/>
                 <TextBlock Text="{Binding Dashboard.SummaryCounts}" TextWrapping="Wrap"/>
                 <TextBlock Text="{Binding Dashboard.RetryText}" TextWrapping="Wrap"/>
                 <TextBlock Text="{Binding Dashboard.HttpErrors, StringFormat='HTTP errors: {0}'}"/>
