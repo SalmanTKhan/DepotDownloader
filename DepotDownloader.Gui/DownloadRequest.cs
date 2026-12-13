@@ -38,7 +38,7 @@ internal sealed record DownloadRequest(
             if (File.Exists(path)) return path;
         }
 
-        for (var current = here; current != null; current = current.Parent)
+        for (DirectoryInfo? current = here; current != null; current = current.Parent)
         {
             var project = Path.Combine(current.FullName, "DepotDownloader", "DepotDownloader.csproj");
             if (!File.Exists(project)) continue;
