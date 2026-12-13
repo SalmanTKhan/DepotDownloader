@@ -64,7 +64,12 @@ namespace DepotDownloader
                 int width;
                 try
                 {
-                    width = Math.Max(1, Console.WindowWidth - 1);
+                    width = Console.WindowWidth - 1;
+                    if (width < 39 || Console.WindowHeight <= lines.Length)
+                    {
+                        output.WriteLine(plain);
+                        return;
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or InvalidOperationException)
                 {
