@@ -1,6 +1,8 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Input;
+using Avalonia.Threading;
+using System.ComponentModel;
 using Avalonia.Platform.Storage;
 
 namespace DepotDownloader.Gui;
@@ -15,14 +17,26 @@ public partial class MainWindow : Window
         DownloadViewModel? attached = null;
         DataContextChanged += (_, _) =>
         {
-            if (attached != null) attached.ClearSecretInput -= ClearSecret;
+            if (attached != null)
+            {
+                attached.ClearSecretInput -= ClearSecret;
+                attached.PropertyChanged -= AuthenticationChanged;
+            }
             attached = DataContext as DownloadViewModel;
-            if (attached != null) attached.ClearSecretInput += ClearSecret;
+            if (attached != null)
+            {
+                attached.ClearSecretInput += ClearSecret;
+                attached.PropertyChanged += AuthenticationChanged;
+            }
             ClearSecret(this, EventArgs.Empty);
         };
         Closed += (_, _) =>
         {
-            if (attached != null) attached.ClearSecretInput -= ClearSecret;
+            if (attached != null)
+            {
+                attached.ClearSecretInput -= ClearSecret;
+                attached.PropertyChanged -= AuthenticationChanged;
+            }
             ClearSecret(this, EventArgs.Empty);
         };
         Closing += (_, args) =>
@@ -68,6 +82,27 @@ public partial class MainWindow : Window
         catch (Exception)
         {
             ViewModel.SetMessage("Unable to open the folder picker. Enter the directory manually.");
+        }
+    }
+
+    private void AuthenticationChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is not DownloadViewModel vm) return;
+        if (e.PropertyName == nameof(DownloadViewModel.HasPrompt) && vm.HasPrompt)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!vm.HasPrompt) return;
+                this.FindControl<Border>("AuthPromptPanel")?.BringIntoView();
+                this.FindControl<TextBox>("SecretInput")?.Focus();
+            }, DispatcherPriority.Background);
+        }
+        else if (e.PropertyName == nameof(DownloadViewModel.HasQr) && vm.HasQr)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (vm.HasQr) this.FindControl<Border>("QrPanel")?.BringIntoView();
+            }, DispatcherPriority.Background);
         }
     }
 
