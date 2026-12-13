@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Input;
 using Avalonia.Platform.Storage;
 
 namespace DepotDownloader.Gui;
@@ -11,6 +12,19 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        DownloadViewModel? attached = null;
+        DataContextChanged += (_, _) =>
+        {
+            if (attached != null) attached.ClearSecretInput -= ClearSecret;
+            attached = DataContext as DownloadViewModel;
+            if (attached != null) attached.ClearSecretInput += ClearSecret;
+            ClearSecret(this, EventArgs.Empty);
+        };
+        Closed += (_, _) =>
+        {
+            if (attached != null) attached.ClearSecretInput -= ClearSecret;
+            ClearSecret(this, EventArgs.Empty);
+        };
         Closing += (_, args) =>
         {
             if (DataContext is DownloadViewModel vm && vm.IsBusy)
@@ -55,6 +69,30 @@ public partial class MainWindow : Window
         {
             ViewModel.SetMessage("Unable to open the folder picker. Enter the directory manually.");
         }
+    }
+
+    private void ClearSecret(object? sender, EventArgs e)
+    {
+        if (this.FindControl<TextBox>("SecretInput") is { } input)
+            input.Text = "";
+    }
+
+    private async Task SubmitSecretAsync()
+    {
+        if (!ViewModel.CanRespond) return;
+        var input = this.FindControl<TextBox>("SecretInput");
+        if (input == null) return;
+        var secret = input.Text ?? "";
+        input.Text = "";
+        await ViewModel.RespondAsync(secret);
+    }
+
+    private async void SubmitSecret(object? sender, RoutedEventArgs e) => await SubmitSecretAsync();
+    private async void SecretKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        await SubmitSecretAsync();
     }
 
     private async void StartDownload(object? sender, RoutedEventArgs e) => await ViewModel.StartAsync();
