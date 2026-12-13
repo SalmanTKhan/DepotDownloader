@@ -80,7 +80,15 @@ internal sealed class WorkspaceStore : IDisposable
         using var stream = File.OpenRead(path);
         if (stream.Length > 16 * 1024 * 1024)
             throw new InvalidDataException("The desktop workspace exceeds its size limit.");
-        var state = JsonSerializer.Deserialize<WorkspaceState>(stream, Options)
+        using var document = JsonDocument.Parse(stream);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("Version", out var version) || version.ValueKind != JsonValueKind.Number ||
+            !version.TryGetInt32(out var number) || number != 1 ||
+            !root.TryGetProperty("Profiles", out var profiles) || profiles.ValueKind != JsonValueKind.Array ||
+            !root.TryGetProperty("Jobs", out var jobs) || jobs.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("Invalid or unsupported desktop workspace.");
+        var state = root.Deserialize<WorkspaceState>(Options)
             ?? throw new InvalidDataException("The desktop workspace is empty.");
         if (state.Version != 1 || state.Profiles == null || state.Jobs == null ||
             state.PreferredCliPath == null || state.DefaultWorkers is < 1 or > 128 ||
