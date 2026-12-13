@@ -1,0 +1,59 @@
+# Optional desktop frontend (GUI-02)
+
+The Avalonia desktop preview targets .NET 10 and pins Avalonia 11.3.23. It
+is a separate executable using the CLI's [frontend protocol](frontend-protocol.md).
+The root DepotDownloader.sln intentionally contains only the CLI. Desktop
+dependencies are not required for CLI builds or publishing.
+
+## Build and run from the repository root
+
+    dotnet build -c Release
+    dotnet build DepotDownloader.Gui/DepotDownloader.Gui.csproj -c Release
+    dotnet run --project DepotDownloader.Gui/DepotDownloader.Gui.csproj -c Release --no-build
+
+The frontend looks for a bundled CLI beside its executable first, then searches
+for the sibling project's Debug or Release output. You can also browse to a CLI
+executable or DepotDownloader.dll built from dev (GUI-01 or later). A DLL requires
+the dotnet host on PATH or DOTNET_HOST_PATH.
+
+For now the GUI supports anonymous sessions, single app/depot/manifest jobs,
+build queries, manifest-only requests and checksum validation. GUI-03 will add
+account login and QR/Steam Guard prompts. GUI-04 will add the detailed dashboard.
+The CLI continues to support its normal authentication and multi-manifest modes.
+
+The form accepts unsigned 64-bit manifest IDs without loss of precision. A
+manifest requires a depot. Build queries use app and branch only. Existing
+directories may be updated in place, including deletion of files from a prior
+manifest; choose a different directory to preserve a historical installation.
+
+Only one job can run at a time within the GUI. Do not start another process
+against the same output directory or account settings while a job is active.
+Cancel sends a protocol command. Force stop is enabled after requesting
+cancellation; it can leave an incomplete installation needing revalidation.
+Closing the window is blocked until the active process has exited.
+The diagnostics panel holds the latest 250 lines in memory, not on disk.
+
+## Offline process-client smoke test
+
+    dotnet run --project DepotDownloader.Gui.Tests/DepotDownloader.Gui.Tests.csproj -c Release
+
+This standalone console harness does not reference Avalonia or SteamKit and
+uses a simulated CLI child. It exercises exact argument passing (including
+64-bit IDs and spaces), ordered event handling, concurrent stderr draining,
+cooperative cancellation and rejection of invalid/missing terminal results
+or exit-code mismatches.
+
+## Manual desktop verification
+
+1. Build and launch the CLI and frontend separately.
+2. Check that the CLI path is auto-detected or can be selected manually.
+3. Verify App ID, Depot ID, Manifest ID, branch, folder and worker validation.
+4. Select a directory with spaces. Use an app accessible to anonymous Steam
+   accounts, or use Query build to test metadata lookup.
+5. Verify progress updates and that the form is disabled during a job.
+6. Cancel an active job, confirm it exits, then start another.
+7. Verify a failed process is never presented as a successful download.
+8. Verify the existing CLI build and protocol smoke test remain unchanged.
+
+Windows is the first manual validation target. Linux/macOS desktop runtime
+and standalone packaging are not yet verified; packaging is GUI-06.
