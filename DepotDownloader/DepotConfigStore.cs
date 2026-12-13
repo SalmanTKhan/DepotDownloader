@@ -1,7 +1,6 @@
 // This file is subject to the terms and conditions defined
 // in file 'LICENSE', which is part of this source code package.
 
-using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -22,40 +21,33 @@ namespace DepotDownloader
             InstalledManifestIDs = [];
         }
 
-        static bool Loaded
+        public static DepotConfigStore LoadFromFile(string filename)
         {
-            get { return Instance != null; }
-        }
-
-        public static DepotConfigStore Instance;
-
-        public static void LoadFromFile(string filename)
-        {
-            if (Loaded)
-                throw new Exception("Config already loaded");
-
+            DepotConfigStore store;
             if (File.Exists(filename))
             {
                 using var fs = File.Open(filename, FileMode.Open);
                 using var ds = new DeflateStream(fs, CompressionMode.Decompress);
-                Instance = ProtobufModel.Instance.Deserialize<DepotConfigStore>(ds);
+                store = ProtobufModel.Instance.Deserialize<DepotConfigStore>(ds);
             }
             else
             {
-                Instance = new DepotConfigStore();
+                store = new DepotConfigStore();
             }
 
-            Instance.FileName = filename;
+            store.FileName = filename;
+            return store;
         }
 
-        public static void Save()
+        public void Save()
         {
-            if (!Loaded)
-                throw new Exception("Saved config before loading");
-
-            using var fs = File.Open(Instance.FileName, FileMode.Create);
-            using var ds = new DeflateStream(fs, CompressionMode.Compress);
-            ProtobufModel.Instance.Serialize(ds, Instance);
+            var temporary = FileName + ".tmp";
+            using (var fs = File.Open(temporary, FileMode.Create))
+            using (var ds = new DeflateStream(fs, CompressionMode.Compress))
+            {
+                ProtobufModel.Instance.Serialize(ds, this);
+            }
+            File.Move(temporary, FileName, true);
         }
     }
 }
