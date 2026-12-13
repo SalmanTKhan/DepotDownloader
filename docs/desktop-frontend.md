@@ -1,4 +1,4 @@
-# Optional desktop frontend (GUI-03)
+# Optional desktop frontend (GUI-04)
 
 The Avalonia desktop preview targets .NET 10 and pins Avalonia 11.3.23 and QRCoder 1.9.0. It
 is a separate executable using the CLI's [frontend protocol](frontend-protocol.md).
@@ -21,7 +21,9 @@ the dotnet host on PATH or DOTNET_HOST_PATH.
 
 The GUI supports anonymous, Steam account and Steam Mobile QR login for single
 app/depot/manifest jobs, build queries, manifest-only requests and checksum
-validation. GUI-04 will add the detailed dashboard.
+validation. Configuration, the live dashboard and diagnostics have separate tabs.
+Job controls remain visible while navigating. The dashboard opens automatically
+when a job starts or authentication requires attention.
 
 Select Steam account and enter your account name. The CLI requests a password
 or Steam Guard code only when needed. Alternatively select Steam Mobile QR code
@@ -78,3 +80,22 @@ or exit-code mismatches.
 
 Windows is the first manual validation target. Linux/macOS desktop runtime
 and standalone packaging are not yet verified; packaging is GUI-06.
+
+## Live dashboard
+
+The dashboard distinguishes local preparation progress from installed-byte
+progress. It displays depot and application totals, reused and remaining data,
+checksum read throughput, worker and chunk counts, rolling/average/peak CDN
+rates, write rate, ETA, HTTP status counts, retry details, and up to 20 active
+files. The native chart keeps up to 120 seconds (121 samples) of current-depot
+rates on a shared scale. Each depot resets its chart and depot-local counters.
+The final app summary includes elapsed, preparation and transfer duration,
+reuse, average and sampled peak rates, validation work and retries. Optional
+summary fields from newer CLI builds display as unavailable on older builds.
+A summary or 100% progress is not a successful job until the result and process
+exit code agree.
+
+Cancel and restart with the same arguments and directory to resume. This is not
+an in-process pause; Steam authentication and revalidation may be required.
+The headless harness now also replays preparation, progress, retries, completion,
+summary, stale preparation and new-depot transitions without Steam or Avalonia.
