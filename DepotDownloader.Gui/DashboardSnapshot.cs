@@ -50,6 +50,10 @@ public sealed record DashboardSnapshot
     public long Compressed { get; init; }
     public long Written { get; init; }
     public bool HasSummary { get; init; }
+    public double? SummaryPeakCdn { get; init; }
+    public double? SummaryPeakWrite { get; init; }
+    public long? SummaryChecksum { get; init; }
+    public long? SummaryValidatedFiles { get; init; }
     public IReadOnlyList<SpeedSample> Samples { get; init; } = [];
     public IReadOnlyList<ActiveDownloadFile> ActiveFiles { get; init; } = [];
 
@@ -81,6 +85,9 @@ public sealed record DashboardSnapshot
     public string SummaryData => $"CDN {Bytes(Compressed)} · Written {Bytes(Written)} · Reused {Bytes(Reused)} · Total {Bytes(AppTotal)}";
     public string SummaryTime => $"Elapsed {Duration(Elapsed)} · Preparation {Duration(PreparationSeconds)} · Transfer {Duration(TransferSeconds)}";
     public string SummaryRate => $"Average CDN {(TransferSeconds > 0 ? Rate(Compressed / TransferSeconds) : "—")} · Average write {(TransferSeconds > 0 ? Rate(Written / TransferSeconds) : "—")}";
+    public string SummaryPeaks => $"Sampled peak CDN {(SummaryPeakCdn is double cdn ? Rate(cdn) : "—")} · Sampled peak write {(SummaryPeakWrite is double write ? Rate(write) : "—")}";
+    public string SummaryValidation => SummaryChecksum is long bytes && SummaryValidatedFiles is long files
+        ? $"Checksum read {Bytes(bytes)} · {files:N0} files checked" : "Checksum totals unavailable";
     public string SummaryCounts => $"{Files:N0} files · {Chunks:N0} downloaded chunks · {Retries:N0} retries";
 
     public static double Percentage(long done, long total) => total > 0 ? Math.Clamp((double)done / total * 100, 0, 100) : 0;
@@ -188,6 +195,8 @@ public sealed record DashboardSnapshot
                     Files = N(e, "filesCompleted"), FileCount = N(e, "filesCompleted"), Chunks = N(e, "chunksCompleted"),
                     ChunkCount = N(e, "chunksCompleted"), Elapsed = D(e, "elapsedSeconds"),
                     PreparationSeconds = D(e, "preparationSeconds"), TransferSeconds = D(e, "transferSeconds"),
+                    SummaryPeakCdn = OptionalD(e, "peakCdnBytesPerSecond"), SummaryPeakWrite = OptionalD(e, "peakWriteBytesPerSecond"),
+                    SummaryChecksum = OptionalN(e, "checksumBytes"), SummaryValidatedFiles = OptionalN(e, "validatedFiles"),
                     Retries = N(e, "retries"), Errors = N(e, "errors"), Timeouts = N(e, "timeouts"),
                     AuthRetries = N(e, "authRetries"), HttpErrors = Http(e),
                     ActiveFiles = [], Workers = 0, Waiting = 0, Cdn = 0, Write = 0, Eta = null
@@ -204,6 +213,10 @@ public sealed record DashboardSnapshot
 
     private static long N(JsonElement e, string name) => Math.Max(0, e.GetProperty(name).GetInt64());
     private static double D(JsonElement e, string name) => Math.Max(0, e.GetProperty(name).GetDouble());
+    private static double? OptionalD(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? D(e, name) : null;
+    private static long? OptionalN(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? N(e, name) : null;
     private static double? NullableD(JsonElement e, string name) =>
         e.GetProperty(name).ValueKind == JsonValueKind.Null ? null : D(e, name);
     private static string Http(JsonElement e)
