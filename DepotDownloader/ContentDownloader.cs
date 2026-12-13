@@ -892,6 +892,9 @@ namespace DepotDownloader
 
             public void StartDownloading(int chunkCount)
             {
+                Console.WriteLine("Preparation complete: {0}/{1} files ready | Reused {2} | Download needed {3} | Checksum read {4} | Elapsed {5}",
+                    preparedFiles, fileCount, FormatBytes(preparationReused), FormatBytes(Math.Max(0, finalizedBytes - preparationReused)),
+                    FormatBytes(validationBytes), FormatDuration(elapsed.Elapsed));
                 Volatile.Write(ref plannedChunks, chunkCount);
                 Volatile.Write(ref downloadStarted, Stopwatch.GetTimestamp());
             }
@@ -1853,7 +1856,7 @@ namespace DepotDownloader
                     {
                         cts.Token.ThrowIfCancellationRequested();
                         Interlocked.Increment(ref depotDownloadCounter.diagnostics.retries);
-                        progress.BeginRetry($"{retryReason}; delay {backoff.DelaySeconds:F2}s");
+                        progress.BeginRetry($"{backoff.DelaySeconds:F2}s backoff - {retryReason}");
                         try
                         {
                             await backoff.DelayAsync(cts.Token, !compactRetry).ConfigureAwait(false);
