@@ -815,13 +815,16 @@ namespace DepotDownloader
 
             private static double Percent(ulong done, ulong total) => total == 0 ? 100 : Math.Min(100, done * 100.0 / total);
 
+            private static string FormatDuration(TimeSpan duration) =>
+                duration.TotalDays >= 1 ? duration.ToString(@"d\.hh\:mm\:ss") : duration.ToString(@"hh\:mm\:ss");
+
             private void Report()
             {
                 var start = Volatile.Read(ref downloadStarted);
                 if (start == 0)
                 {
-                    Console.WriteLine("[Preparing depot {0}] {1}/{2} files ready | elapsed {3:c}",
-                        depotId, Volatile.Read(ref preparedFiles), fileCount, elapsed.Elapsed);
+                    Console.WriteLine("[Preparing depot {0}] {1}/{2} files ready | elapsed {3}",
+                        depotId, Volatile.Read(ref preparedFiles), fileCount, FormatDuration(elapsed.Elapsed));
                     return;
                 }
 
@@ -851,7 +854,7 @@ namespace DepotDownloader
                 var remaining = total > done ? total - done : 0;
                 var etaSeconds = writeRate > 0 ? remaining / writeRate : double.PositiveInfinity;
                 var eta = remaining == 0 ? "00:00:00" :
-                    etaSeconds <= TimeSpan.MaxValue.TotalSeconds - 1 ? TimeSpan.FromSeconds(etaSeconds).ToString(@"d\.hh\:mm\:ss") : "--";
+                    etaSeconds <= TimeSpan.MaxValue.TotalSeconds - 1 ? FormatDuration(TimeSpan.FromSeconds(etaSeconds)) : "--";
 
                 var active = activeFiles.ToArray();
                 var current = active.Take(3).Select(entry =>
@@ -863,9 +866,10 @@ namespace DepotDownloader
                 if (active.Length > 3)
                     details += $" | +{active.Length - 3} more";
 
-                Console.WriteLine("[Depot {0}] {1:0.0}% ({2}/{3}) | App {4:0.0}% | CDN {5}/s | Written {6}/s | Depot ETA {7} | Files {8}/{9} | {10}",
+                Console.WriteLine("[Depot {0}] {1:0.0}% ({2}/{3}) | App {4:0.0}% | CDN {5}/s | Written {6}/s | Depot ETA {7} | Elapsed {8} | Files {9}/{10} | {11}",
                     depotId, Percent(done, total), FormatBytes(done), FormatBytes(total), Percent(appDone, appTotal),
-                    FormatBytes(networkRate), FormatBytes(writeRate), eta, Volatile.Read(ref completedFiles), fileCount, details);
+                    FormatBytes(networkRate), FormatBytes(writeRate), eta, FormatDuration(Stopwatch.GetElapsedTime(start, now)),
+                    Volatile.Read(ref completedFiles), fileCount, details);
             }
         }
 
@@ -1585,11 +1589,9 @@ namespace DepotDownloader
 
             progress.ChunkWritten(fileStreamData, written);
 
-            ulong sizeDownloaded = 0;
             lock (depotDownloadCounter)
             {
-                sizeDownloaded = depotDownloadCounter.sizeDownloaded + (ulong)written;
-                depotDownloadCounter.sizeDownloaded = sizeDownloaded;
+                depotDownloadCounter.sizeDownloaded += (ulong)written;
                 depotDownloadCounter.depotBytesCompressed += chunk.CompressedLength;
                 depotDownloadCounter.depotBytesUncompressed += chunk.UncompressedLength;
             }
