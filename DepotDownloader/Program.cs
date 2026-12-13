@@ -21,6 +21,46 @@ namespace DepotDownloader
 
         static async Task<int> Main(string[] args)
         {
+            if (!args.Contains("-json", StringComparer.OrdinalIgnoreCase))
+                return await RunAsync(args).ConfigureAwait(false);
+
+            FrontendProtocol.Start();
+            var exitCode = 1;
+            try
+            {
+                args = args.Where(arg => !arg.Equals("-json", StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (args.Length == 0 || args.Any(arg => arg.Equals("-debug", StringComparison.OrdinalIgnoreCase) ||
+                    arg.Equals("-password", StringComparison.OrdinalIgnoreCase) || arg.Equals("-pass", StringComparison.OrdinalIgnoreCase) ||
+                    arg.Equals("-branchpassword", StringComparison.OrdinalIgnoreCase) || arg.Equals("-betapassword", StringComparison.OrdinalIgnoreCase) ||
+                    arg.Equals("-pubfile", StringComparison.OrdinalIgnoreCase) || arg.Equals("-ugc", StringComparison.OrdinalIgnoreCase)))
+                {
+                    FrontendProtocol.Emit("error", w => w.WriteString("message", "JSON mode requires app arguments and does not accept debug, command-line passwords or workshop requests."));
+                }
+                else
+                {
+                    exitCode = await RunAsync(args).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException) when (FrontendProtocol.Token.IsCancellationRequested)
+            {
+                exitCode = 130;
+            }
+            catch (Exception)
+            {
+                // Do not serialize exception details: they can contain authentication material.
+                FrontendProtocol.Emit("error", w => w.WriteString("message", "Downloader failed. See stderr for ordinary diagnostics."));
+            }
+            finally
+            {
+                if (FrontendProtocol.Token.IsCancellationRequested)
+                    exitCode = 130;
+                FrontendProtocol.Finish(exitCode);
+            }
+            return exitCode;
+        }
+
+        static async Task<int> RunAsync(string[] args)
+        {
             if (args.Length == 0)
             {
                 PrintVersion();
@@ -34,7 +74,8 @@ namespace DepotDownloader
                 return 0;
             }
 
-            Ansi.Init();
+            if (!FrontendProtocol.Enabled)
+                Ansi.Init();
 
             DebugLog.Enabled = false;
 
@@ -156,7 +197,7 @@ namespace DepotDownloader
 
             ContentDownloader.Config.MaxDownloads = GetParameter(args, "-max-downloads", 8);
             ContentDownloader.Config.ProgressIntervalSeconds = GetParameter(args, "-progress-interval", 5);
-            ContentDownloader.Config.PlainProgress = HasParameter(args, "-plain-progress");
+            ContentDownloader.Config.PlainProgress = HasParameter(args, "-plain-progress") || FrontendProtocol.Enabled;
             if (ContentDownloader.Config.ProgressIntervalSeconds < 0 || ContentDownloader.Config.ProgressIntervalSeconds > 3600)
             {
                 Console.WriteLine("Error: -progress-interval must be between 0 and 3600 seconds.");
@@ -295,7 +336,22 @@ namespace DepotDownloader
                     {
                         foreach (var currentAppId in appIds)
                         {
-                            builds.Add((currentAppId, await ContentDownloader.GetAppBuildInfoAsync(currentAppId, branch).ConfigureAwait(false)));
+                            FrontendProtocol.Token.ThrowIfCancellationRequested();
+                            var build = await ContentDownloader.GetAppBuildInfoAsync(currentAppId, branch).ConfigureAwait(false);
+                            builds.Add((currentAppId, build));
+                            FrontendProtocol.Emit("build", w =>
+                            {
+                                w.WriteNumber("appId", currentAppId);
+                                w.WriteString("branch", branch);
+                                w.WriteBoolean("found", build != null);
+                                if (build != null)
+                                {
+                                    w.WriteNumber("buildId", build.BuildId);
+                                    w.WriteString("name", build.Name);
+                                    if (build.TimeUpdated is DateTime updated)
+                                        w.WriteString("updatedUtc", updated.ToUniversalTime());
+                                }
+                            });
                         }
                     }
                     finally
@@ -431,7 +487,10 @@ namespace DepotDownloader
 
                             try
                             {
+                                FrontendProtocol.Token.ThrowIfCancellationRequested();
+                                FrontendProtocol.Emit("app_started", w => w.WriteNumber("appId", currentAppId));
                                 await ContentDownloader.DownloadAppAsync(currentAppId, [.. depotManifestIds], branch, os, arch, language, lv, isUGC).ConfigureAwait(false);
+                                FrontendProtocol.Emit("app_completed", w => w.WriteNumber("appId", currentAppId));
                             }
                             catch (Exception ex) when (
                                 ex is ContentDownloaderException
@@ -439,6 +498,8 @@ namespace DepotDownloader
                             {
                                 Console.WriteLine(ex.Message);
                                 failedAppIds.Add(currentAppId);
+                                FrontendProtocol.Emit("app_failed", w => w.WriteNumber("appId", currentAppId));
+                                FrontendProtocol.Token.ThrowIfCancellationRequested();
                             }
                         }
                     }
@@ -474,6 +535,8 @@ namespace DepotDownloader
 
         static bool InitializeSteam(string username, string password)
         {
+            FrontendProtocol.Token.ThrowIfCancellationRequested();
+            FrontendProtocol.Emit("auth_started");
             if (!ContentDownloader.Config.UseQrCode)
             {
                 if (username != null && password == null && (!ContentDownloader.Config.RememberPassword || !AccountSettingsStore.Instance.LoginTokens.ContainsKey(username)))
@@ -486,7 +549,11 @@ namespace DepotDownloader
                     do
                     {
                         Console.Write("Enter account password for \"{0}\": ", username);
-                        if (Console.IsInputRedirected)
+                        if (FrontendProtocol.Enabled)
+                        {
+                            password = FrontendProtocol.RequestAsync("password", "Enter Steam account password.").GetAwaiter().GetResult();
+                        }
+                        else if (Console.IsInputRedirected)
                         {
                             password = Console.ReadLine();
                         }
@@ -589,7 +656,10 @@ namespace DepotDownloader
                 if (!consumedArgs[index])
                 {
                     printError = true;
-                    Console.Error.WriteLine($"Argument #{index + 1} {args[index]} was not used.");
+                    if (FrontendProtocol.Enabled)
+                        Console.Error.WriteLine($"Argument #{index + 1} was not used.");
+                    else
+                        Console.Error.WriteLine($"Argument #{index + 1} {args[index]} was not used.");
                 }
             }
 
@@ -655,6 +725,7 @@ namespace DepotDownloader
             Console.WriteLine("  -max-downloads <#>       - maximum number of chunks to download concurrently. (default: 8).");
             Console.WriteLine("  -progress-interval <#>   - live progress interval in seconds (default: 5, 0 disables).");
             Console.WriteLine("  -plain-progress          - use periodic text logs instead of the interactive progress panel.");
+            Console.WriteLine("  -json                    - frontend protocol (NDJSON stdout, JSON commands stdin, diagnostics stderr).");
             Console.WriteLine("  -loginid <#>             - a unique 32-bit integer Steam LogonID in decimal, required if running multiple instances of DepotDownloader concurrently.");
             Console.WriteLine("  -use-lancache            - forces downloads over the local network via a Lancache instance.");
             Console.WriteLine();
