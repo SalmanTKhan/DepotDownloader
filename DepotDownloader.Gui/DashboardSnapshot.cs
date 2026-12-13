@@ -57,7 +57,8 @@ public sealed record DashboardSnapshot
     public IReadOnlyList<SpeedSample> Samples { get; init; } = [];
     public IReadOnlyList<ActiveDownloadFile> ActiveFiles { get; init; } = [];
 
-    public bool IsPreparing => Phase == "Preparing";
+    public bool PreparationActive { get; init; }
+    public bool IsPreparing => PreparationActive;
     public bool ShowDepot => DepotId != 0 && !HasSummary;
     public bool ShowTransfer => ShowDepot && !IsPreparing;
     public string ChartScale => Samples.Count == 0 ? "Waiting for transfer samples" :
@@ -66,6 +67,7 @@ public sealed record DashboardSnapshot
     public string DepotLabel => DepotId == 0 ? "No active depot" : $"Depot {DepotId} · Manifest {ManifestId}";
     public double DepotPercent => Percentage(Done, Total);
     public double AppPercent => Percentage(AppDone, AppTotal);
+    public string DepotProgressLabel => (IsPreparing ? "Depot preparation: " : "Depot installed: ") + DepotProgress;
     public string DepotProgress => $"{DepotPercent:0.0}% · {Bytes(Done)} / {Bytes(Total)}";
     public string AppProgress => AppTotal > 0 ? $"{AppPercent:0.0}% · {Bytes(AppDone)} / {Bytes(AppTotal)}" : "Not available yet";
     public string CdnText => Rate(Cdn);
@@ -122,7 +124,7 @@ public sealed record DashboardSnapshot
             case "depot_started":
                 return new DashboardSnapshot
                 {
-                    Phase = "Preparing", DepotId = e.GetProperty("depotId").GetUInt32(),
+                    Phase = "Preparing", PreparationActive = true, DepotId = e.GetProperty("depotId").GetUInt32(),
                     ManifestId = e.GetProperty("manifestId").GetString() ?? "",
                     Destination = e.GetProperty("directory").GetString() ?? "",
                     Total = N(e, "totalBytes"), Undecided = N(e, "totalBytes"),
@@ -140,7 +142,7 @@ public sealed record DashboardSnapshot
             case "preparation_completed":
                 return this with
                 {
-                    Phase = "Downloading", Done = N(e, "reusedBytes"), Total = N(e, "totalBytes"),
+                    Phase = "Downloading", PreparationActive = false, Done = N(e, "reusedBytes"), Total = N(e, "totalBytes"),
                     Reused = N(e, "reusedBytes"), Needed = N(e, "neededBytes"), Undecided = 0,
                     Files = N(e, "filesCompleted"), FileCount = N(e, "fileCount"),
                     ChunkCount = N(e, "chunkCount"), Checksum = N(e, "checksumBytes"), ChecksumRate = 0,
@@ -159,7 +161,7 @@ public sealed record DashboardSnapshot
                 var total = N(e, "totalBytes");
                 return this with
                 {
-                    Phase = "Downloading", Done = done, Total = total,
+                    Phase = "Downloading", PreparationActive = false, Done = done, Total = total,
                     AppDone = N(e, "appCompletedBytes"), AppTotal = N(e, "appTotalBytes"),
                     Cdn = cdn, Write = write, Average = D(e, "averageCdnBytesPerSecond"), Peak = D(e, "peakCdnBytesPerSecond"),
                     Reused = N(e, "reusedBytes"), Needed = Math.Max(0, total - done),
@@ -181,7 +183,7 @@ public sealed record DashboardSnapshot
             case "depot_completed":
                 return this with
                 {
-                    Phase = "Depot complete", Total = N(e, "totalBytes"), Done = N(e, "totalBytes"), Needed = 0,
+                    Phase = "Depot complete", PreparationActive = false, Total = N(e, "totalBytes"), Done = N(e, "totalBytes"), Needed = 0,
                     Files = N(e, "filesCompleted"), FileCount = N(e, "filesCompleted"),
                     Chunks = ChunkCount, ActiveFiles = [], Workers = 0, Waiting = 0,
                     Cdn = 0, Write = 0, Eta = null
@@ -190,7 +192,7 @@ public sealed record DashboardSnapshot
                 // This is an app summary, not proof of a successful child process exit.
                 return this with
                 {
-                    Phase = "Finalizing", HasSummary = true, AppTotal = N(e, "totalBytes"), AppDone = N(e, "totalBytes"),
+                    Phase = "Finalizing", PreparationActive = false, HasSummary = true, AppTotal = N(e, "totalBytes"), AppDone = N(e, "totalBytes"),
                     Compressed = N(e, "compressedBytes"), Written = N(e, "writtenBytes"), Reused = N(e, "reusedBytes"),
                     Files = N(e, "filesCompleted"), FileCount = N(e, "filesCompleted"), Chunks = N(e, "chunksCompleted"),
                     ChunkCount = N(e, "chunksCompleted"), Elapsed = D(e, "elapsedSeconds"),
