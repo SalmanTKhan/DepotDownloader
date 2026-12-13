@@ -86,7 +86,10 @@ internal sealed class DownloaderProcess
                     !root.TryGetProperty("seq", out var seq) || seq.GetInt64() != ++sequence)
                     throw new InvalidDataException("Invalid protocol version or event sequence.");
 
-                var type = root.GetProperty("type").GetString();
+                if (!root.TryGetProperty("type", out var eventType) || eventType.ValueKind != JsonValueKind.String ||
+                    string.IsNullOrWhiteSpace(eventType.GetString()))
+                    throw new InvalidDataException("The protocol event has no valid type.");
+                var type = eventType.GetString();
                 if (sequence == 1 && (type != "hello" || root.GetProperty("protocol").GetInt32() != 1))
                     throw new InvalidDataException("The CLI did not negotiate frontend protocol v1.");
                 if (sequence > 1 && type == "hello")
@@ -135,12 +138,18 @@ internal sealed class DownloaderProcess
 
     private async Task<bool> SendAsync<T>(T command)
     {
+        Process? child;
+        lock (gate) child = process;
+        if (child == null) return false;
+
         await inputGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            Process? child;
-            lock (gate) child = process;
-            if (child == null || child.HasExited) return false;
+            lock (gate)
+            {
+                if (!ReferenceEquals(child, process)) return false;
+            }
+            if (child.HasExited) return false;
 
             // Serialize only for the private stdin pipe; never write commands to logs.
             await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(command)).ConfigureAwait(false);
