@@ -35,6 +35,8 @@ namespace DepotDownloader
         private const string DEFAULT_DOWNLOAD_DIR = "depots";
         private const string CONFIG_DIR = ".DepotDownloader";
         private static readonly string STAGING_DIR = Path.Combine(CONFIG_DIR, "staging");
+        private static readonly StringComparer InstallPathComparer = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
         private static readonly FrozenSet<EWorkshopFileType> SupportedWorkshopFileTypes = FrozenSet.ToFrozenSet(new[]
         {
@@ -58,7 +60,7 @@ namespace DepotDownloader
             public byte[] DepotKey { get; } = depotKey;
         }
 
-        static bool CreateDirectories(uint depotId, uint depotVersion, out string installDir)
+        static bool CreateDirectories(uint depotId, uint depotVersion, ulong manifestId, out string installDir, bool separateManifest = false)
         {
             installDir = null;
             try
@@ -71,6 +73,8 @@ namespace DepotDownloader
                     Directory.CreateDirectory(depotPath);
 
                     installDir = Path.Combine(depotPath, depotVersion.ToString());
+                    if (separateManifest)
+                        installDir = Path.Combine(installDir, manifestId.ToString());
                     Directory.CreateDirectory(installDir);
 
                     Directory.CreateDirectory(Path.Combine(installDir, CONFIG_DIR));
@@ -78,9 +82,14 @@ namespace DepotDownloader
                 }
                 else
                 {
-                    Directory.CreateDirectory(Config.InstallDirectory);
+                    // Allow substitution in the specified install directory
+                    installDir = Config.InstallDirectory
+                        .Replace("%(depot_id)", depotId.ToString())
+                        .Replace("%(depot_version)", depotVersion.ToString())
+                        .Replace("%(manifest_id)", manifestId.ToString())
+                    ;
 
-                    installDir = Config.InstallDirectory;
+                    Directory.CreateDirectory(installDir);
 
                     Directory.CreateDirectory(Path.Combine(installDir, CONFIG_DIR));
                     Directory.CreateDirectory(Path.Combine(installDir, STAGING_DIR));
@@ -186,6 +195,8 @@ namespace DepotDownloader
 
 
             var depots = GetSteam3AppSection(appId, EAppInfoSection.Depots);
+            if (depots == null)
+                return 0;
             var branches = depots["branches"];
             var node = branches[branch];
 
@@ -198,6 +209,29 @@ namespace DepotDownloader
                 return 0;
 
             return uint.Parse(buildid.Value);
+        }
+
+        public record AppBuildInfo(uint AppId, string Name, string Branch, uint BuildId, DateTime? TimeUpdated);
+
+        public static async Task<AppBuildInfo> GetAppBuildInfoAsync(uint appId, string branch)
+        {
+            await steam3.RequestAppInfo(appId);
+
+            var depots = GetSteam3AppSection(appId, EAppInfoSection.Depots);
+            if (depots == null)
+                return null;
+
+            var branchNode = depots["branches"][branch];
+            var buildId = branchNode["buildid"];
+            if (buildId == KeyValue.Invalid || !uint.TryParse(buildId.Value, out var id))
+                return null;
+
+            var timeUpdated = branchNode["timeupdated"];
+            DateTime? updated = null;
+            if (long.TryParse(timeUpdated.Value, out var seconds) && seconds >= 0 && seconds <= 253402300799L)
+                updated = DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime;
+
+            return new AppBuildInfo(appId, GetAppName(appId), branchNode.Name, id, updated);
         }
 
         static uint GetSteam3DepotProxyAppId(uint depotId, uint appId)
@@ -422,7 +456,7 @@ namespace DepotDownloader
 
         private static async Task DownloadWebFile(uint appId, string fileName, string url)
         {
-            if (!CreateDirectories(appId, 0, out var installDir))
+            if (!CreateDirectories(appId, 0, 0, out var installDir))
             {
                 Console.WriteLine("Error: Unable to create install directories!");
                 return;
@@ -454,16 +488,6 @@ namespace DepotDownloader
         public static async Task DownloadAppAsync(uint appId, List<(uint depotId, ulong manifestId)> depotManifestIds, string branch, string os, string arch, string language, bool lv, bool isUgc)
         {
             cdnPool = new CDNClientPool(steam3, appId);
-
-            // Load our configuration data containing the depots currently installed
-            var configPath = Config.InstallDirectory;
-            if (string.IsNullOrWhiteSpace(configPath))
-            {
-                configPath = DEFAULT_DOWNLOAD_DIR;
-            }
-
-            Directory.CreateDirectory(Path.Combine(configPath, CONFIG_DIR));
-            DepotConfigStore.LoadFromFile(Path.Combine(configPath, CONFIG_DIR, "depot.config"));
 
             await steam3?.RequestAppInfo(appId);
 
@@ -505,6 +529,8 @@ namespace DepotDownloader
 
                 if (depots != null)
                 {
+                    Console.WriteLine("App {0} ({1}) branch '{2}' is at build {3}.", appId, GetAppName(appId), branch, GetSteam3AppBuildNumber(appId, branch));
+
                     foreach (var depotSection in depots.Children)
                     {
                         var id = INVALID_DEPOT_ID;
@@ -568,7 +594,7 @@ namespace DepotDownloader
                     throw new ContentDownloaderException(string.Format("Couldn't find any depots to download for app {0}", appId));
                 }
 
-                if (depotIdsFound.Count < depotIdsExpected.Count)
+                if (!depotIdsExpected.All(depotIdsFound.Contains))
                 {
                     var remainingDepotIds = depotIdsExpected.Except(depotIdsFound);
                     throw new ContentDownloaderException(string.Format("Depot {0} not listed for app {1}", string.Join(", ", remainingDepotIds), appId));
@@ -577,13 +603,26 @@ namespace DepotDownloader
 
             var infos = new List<DepotDownloadInfo>();
 
-            foreach (var (depotId, manifestId) in depotManifestIds)
+            var requested = depotManifestIds.Distinct().ToList();
+            var repeatedDepots = requested.GroupBy(pair => pair.depotId)
+                .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet();
+
+            foreach (var (depotId, manifestId) in requested)
             {
-                var info = await GetDepotInfo(depotId, appId, manifestId, branch);
+                var info = await GetDepotInfo(depotId, appId, manifestId, branch, !isUgc && repeatedDepots.Contains(depotId));
                 if (info != null)
                 {
                     infos.Add(info);
                 }
+            }
+
+            if (infos.Count == 0 || (hasSpecificDepots && infos.Count != requested.Count))
+                throw new ContentDownloaderException($"Unable to resolve all requested depots for app {appId}.");
+
+            if (!isUgc && infos.GroupBy(info => info.InstallDir, InstallPathComparer)
+                .Any(group => group.GroupBy(info => info.DepotId).Any(depot => depot.Select(info => info.ManifestId).Distinct().Count() > 1)))
+            {
+                throw new ContentDownloaderException("Multiple manifests of one depot resolve to the same output directory. Use -dir with %(manifest_id) to separate versions.");
             }
 
             Console.WriteLine();
@@ -599,7 +638,7 @@ namespace DepotDownloader
             }
         }
 
-        static async Task<DepotDownloadInfo> GetDepotInfo(uint depotId, uint appId, ulong manifestId, string branch)
+        static async Task<DepotDownloadInfo> GetDepotInfo(uint depotId, uint appId, ulong manifestId, string branch, bool separateManifest)
         {
             if (steam3 != null && appId != INVALID_APP_ID)
             {
@@ -639,7 +678,7 @@ namespace DepotDownloader
 
             var uVersion = GetSteam3AppBuildNumber(appId, branch);
 
-            if (!CreateDirectories(depotId, uVersion, out var installDir))
+            if (!CreateDirectories(depotId, uVersion, manifestId, out var installDir, separateManifest))
             {
                 Console.WriteLine("Error: Unable to create install directories!");
                 return null;
@@ -657,7 +696,7 @@ namespace DepotDownloader
                 }
             }
 
-            return new DepotDownloadInfo(depotId, containingAppId, manifestId, branch, installDir, depotKey);
+            return new DepotDownloadInfo(depotId, containingAppId, manifestId, branch, Path.TrimEndingDirectorySeparator(Path.GetFullPath(installDir)), depotKey);
         }
 
         private class ChunkMatch(DepotManifest.ChunkData oldChunk, DepotManifest.ChunkData newChunk)
@@ -675,6 +714,8 @@ namespace DepotDownloader
             public DepotManifest previousManifest;
             public List<DepotManifest.FileData> filteredFiles;
             public HashSet<string> allFileNames;
+            public DepotConfigStore configStore;
+            public bool trackInstalledManifest;
         }
 
         private class FileStreamData
@@ -705,43 +746,53 @@ namespace DepotDownloader
 
             await cdnPool.UpdateServerList();
 
-            var cts = new CancellationTokenSource();
+            using var cts = new CancellationTokenSource();
             var downloadCounter = new GlobalDownloadCounter();
-            var depotsToDownload = new List<DepotFilesData>(depots.Count);
-            var allFileNamesAllDepots = new HashSet<string>();
 
-            // First, fetch all the manifests for each depot (including previous manifests) and perform the initial setup
-            foreach (var depot in depots)
+            // Prepare all groups before downloading so progress totals include every directory.
+            var groups = new List<(List<DepotFilesData> files, HashSet<string> names)>();
+            foreach (var group in depots.GroupBy(depot => depot.InstallDir, InstallPathComparer))
             {
-                var depotFileData = await ProcessDepotManifestAndFiles(cts, depot, downloadCounter);
+                var store = DepotConfigStore.LoadFromFile(Path.Combine(group.Key, CONFIG_DIR, "depot.config"));
+                var repeatedDepots = group.GroupBy(depot => depot.DepotId)
+                    .Where(items => items.Count() > 1).Select(items => items.Key).ToHashSet();
+                var depotsToDownload = new List<DepotFilesData>();
+                var allFileNames = new HashSet<string>(InstallPathComparer);
 
-                if (depotFileData != null)
+                foreach (var depot in group)
                 {
-                    depotsToDownload.Add(depotFileData);
-                    allFileNamesAllDepots.UnionWith(depotFileData.allFileNames);
+                    // A merged workshop output cannot truthfully be recorded as one installed manifest.
+                    var data = await ProcessDepotManifestAndFiles(cts, depot, downloadCounter, store, !repeatedDepots.Contains(depot.DepotId));
+                    if (data != null)
+                    {
+                        depotsToDownload.Add(data);
+                        allFileNames.UnionWith(data.allFileNames);
+                    }
+                    cts.Token.ThrowIfCancellationRequested();
                 }
 
-                cts.Token.ThrowIfCancellationRequested();
-            }
-
-            // If we're about to write all the files to the same directory, we will need to first de-duplicate any files by path
-            // This is in last-depot-wins order, from Steam or the list of depots supplied by the user
-            if (!string.IsNullOrWhiteSpace(Config.InstallDirectory) && depotsToDownload.Count > 0)
-            {
-                var claimedFileNames = new HashSet<string>();
-
+                var claimedFiles = new HashSet<string>(InstallPathComparer);
                 for (var i = depotsToDownload.Count - 1; i >= 0; i--)
                 {
-                    // For each depot, remove all files from the list that have been claimed by a later depot
-                    depotsToDownload[i].filteredFiles.RemoveAll(file => claimedFileNames.Contains(file.FileName));
-
-                    claimedFileNames.UnionWith(depotsToDownload[i].allFileNames);
+                    var data = depotsToDownload[i];
+                    data.filteredFiles.RemoveAll(file => claimedFiles.Contains(file.FileName));
+                    claimedFiles.UnionWith(data.allFileNames);
+                    var originalSize = data.depotCounter.completeDownloadSize;
+                    data.depotCounter.completeDownloadSize = 0;
+                    foreach (var file in data.filteredFiles)
+                    {
+                        if (!file.Flags.HasFlag(EDepotFileFlag.Directory))
+                            data.depotCounter.completeDownloadSize += file.TotalSize;
+                    }
+                    downloadCounter.completeDownloadSize -= originalSize - data.depotCounter.completeDownloadSize;
                 }
+                groups.Add((depotsToDownload, allFileNames));
             }
 
-            foreach (var depotFileData in depotsToDownload)
+            foreach (var (files, names) in groups)
             {
-                await DownloadSteam3AsyncDepotFiles(cts, downloadCounter, depotFileData, allFileNamesAllDepots);
+                foreach (var data in files)
+                    await DownloadSteam3AsyncDepotFiles(cts, downloadCounter, data, names);
             }
 
             Ansi.Progress(Ansi.ProgressState.Hidden);
@@ -750,7 +801,7 @@ namespace DepotDownloader
                 downloadCounter.totalBytesCompressed, downloadCounter.totalBytesUncompressed, depots.Count);
         }
 
-        private static async Task<DepotFilesData> ProcessDepotManifestAndFiles(CancellationTokenSource cts, DepotDownloadInfo depot, GlobalDownloadCounter downloadCounter)
+        private static async Task<DepotFilesData> ProcessDepotManifestAndFiles(CancellationTokenSource cts, DepotDownloadInfo depot, GlobalDownloadCounter downloadCounter, DepotConfigStore store, bool trackInstalledManifest)
         {
             var depotCounter = new DepotDownloadCounter();
 
@@ -760,12 +811,16 @@ namespace DepotDownloader
             DepotManifest newManifest = null;
             var configDir = Path.Combine(depot.InstallDir, CONFIG_DIR);
 
-            var lastManifestId = INVALID_MANIFEST_ID;
-            DepotConfigStore.Instance.InstalledManifestIDs.TryGetValue(depot.DepotId, out lastManifestId);
+            var lastManifestId = trackInstalledManifest
+                ? store.InstalledManifestIDs.GetValueOrDefault(depot.DepotId, INVALID_MANIFEST_ID)
+                : INVALID_MANIFEST_ID;
 
-            // In case we have an early exit, this will force equiv of verifyall next run.
-            DepotConfigStore.Instance.InstalledManifestIDs[depot.DepotId] = INVALID_MANIFEST_ID;
-            DepotConfigStore.Save();
+            // Manifest-only queries must not invalidate installed-file state.
+            if (!Config.DownloadManifestOnly)
+            {
+                store.InstalledManifestIDs[depot.DepotId] = INVALID_MANIFEST_ID;
+                store.Save();
+            }
 
             if (lastManifestId != INVALID_MANIFEST_ID)
             {
@@ -958,7 +1013,9 @@ namespace DepotDownloader
                 manifest = newManifest,
                 previousManifest = oldManifest,
                 filteredFiles = filesAfterExclusions,
-                allFileNames = allFileNames
+                allFileNames = allFileNames,
+                configStore = store,
+                trackInstalledManifest = trackInstalledManifest
             };
         }
 
@@ -1011,17 +1068,8 @@ namespace DepotDownloader
             {
                 var previousFilteredFiles = depotFilesData.previousManifest.Files.AsParallel().Where(f => TestIsFileIncluded(f.FileName)).Select(f => f.FileName).ToHashSet();
 
-                // Check if we are writing to a single output directory. If not, each depot folder is managed independently
-                if (string.IsNullOrWhiteSpace(Config.InstallDirectory))
-                {
-                    // Of the list of files in the previous manifest, remove any file names that exist in the current set of all file names
-                    previousFilteredFiles.ExceptWith(depotFilesData.allFileNames);
-                }
-                else
-                {
-                    // Of the list of files in the previous manifest, remove any file names that exist in the current set of all file names across all depots being downloaded
-                    previousFilteredFiles.ExceptWith(allFileNamesAllDepots);
-                }
+                // Only depots in this output directory protect a path from deletion.
+                previousFilteredFiles.ExceptWith(allFileNamesAllDepots);
 
                 foreach (var existingFileName in previousFilteredFiles)
                 {
@@ -1035,8 +1083,11 @@ namespace DepotDownloader
                 }
             }
 
-            DepotConfigStore.Instance.InstalledManifestIDs[depot.DepotId] = depot.ManifestId;
-            DepotConfigStore.Save();
+            if (depotFilesData.trackInstalledManifest)
+            {
+                depotFilesData.configStore.InstalledManifestIDs[depot.DepotId] = depot.ManifestId;
+                depotFilesData.configStore.Save();
+            }
 
             Console.WriteLine("Depot {0} - Downloaded {1} bytes ({2} bytes uncompressed)", depot.DepotId, depotCounter.depotBytesCompressed, depotCounter.depotBytesUncompressed);
         }
