@@ -8,5 +8,6 @@
   <ItemGroup>
     <Compile Include="../DepotDownloader.Gui/DownloadRequest.cs" Link="DownloadRequest.cs" />
     <Compile Include="../DepotDownloader.Gui/DownloaderProcess.cs" Link="DownloaderProcess.cs" />
+    <Compile Include="../DepotDownloader.Gui/DashboardSnapshot.cs" Link="DashboardSnapshot.cs" />
   </ItemGroup>
 </Project>
