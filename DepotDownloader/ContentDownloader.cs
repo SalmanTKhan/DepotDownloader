@@ -949,6 +949,7 @@ namespace DepotDownloader
                 var (networkRate, writeRate, averageNetwork, averageWrite) = Sample(start, now, compressed, uncompressed);
                 var remaining = total > done ? total - done : 0;
                 var eta = FormatEta(remaining, stalled ? 0 : writeRate);
+                var status = stalled && remaining > 0 ? " | No new chunks" : "";
                 var reused = done >= uncompressed ? done - uncompressed : 0;
                 var complete = Volatile.Read(ref completedFiles);
                 var chunks = Interlocked.Read(ref completedChunks);
@@ -972,12 +973,12 @@ namespace DepotDownloader
                 if (active.Length > 3)
                     details += $" | +{active.Length - 3} more";
 
-                var plain = $"[Depot {depotId}] {Percent(done, total):0.0}% ({FormatBytes(done)}/{FormatBytes(total)}) | App {Percent(appDone, appTotal):0.0}% | CDN {FormatBytes(networkRate)}/s | Written {FormatBytes(writeRate)}/s | Avg CDN {FormatBytes(averageNetwork)}/s | Peak CDN {(hasRateSample ? FormatBytes(peakNetworkRate) + "/s" : "--")} | Depot ETA {eta} | Elapsed {FormatDuration(Stopwatch.GetElapsedTime(start, now))} | Reused {FormatBytes(reused)} | Files {complete}/{fileCount} | Chunks {chunks}/{chunkCount} ({inFlight} active) | Retries {retries} | Errors {errors} (timeouts {timeouts}) | Auth retries {auth} | {details}";
+                var plain = $"[Depot {depotId}] {Percent(done, total):0.0}% ({FormatBytes(done)}/{FormatBytes(total)}) | App {Percent(appDone, appTotal):0.0}% | CDN {FormatBytes(networkRate)}/s | Written {FormatBytes(writeRate)}/s | Avg CDN {FormatBytes(averageNetwork)}/s | Peak CDN {(hasRateSample ? FormatBytes(peakNetworkRate) + "/s" : "--")} | Depot ETA {eta}{status} | Elapsed {FormatDuration(Stopwatch.GetElapsedTime(start, now))} | Reused {FormatBytes(reused)} | Files {complete}/{fileCount} | Chunks {chunks}/{chunkCount} ({inFlight} active) | Retries {retries} | Errors {errors} (timeouts {timeouts}) | Auth retries {auth} | {details}";
 
                 var panel = new List<string>
                 {
                     $"Depot {depotId} {ProgressBar(Percent(done, total), 20)} {Percent(done, total):0.0}% {FormatBytes(done)}/{FormatBytes(total)}",
-                    $"App {Percent(appDone, appTotal):0.0}% | ETA {eta} | Elapsed {FormatDuration(Stopwatch.GetElapsedTime(start, now))}",
+                    $"App {Percent(appDone, appTotal):0.0}% | ETA {eta}{status} | Elapsed {FormatDuration(Stopwatch.GetElapsedTime(start, now))}",
                     $"CDN {FormatBytes(networkRate)}/s | Avg {FormatBytes(averageNetwork)}/s | Peak {(hasRateSample ? FormatBytes(peakNetworkRate) + "/s" : "--")}",
                     $"Written {FormatBytes(writeRate)}/s | Avg {FormatBytes(averageWrite)}/s | Reused {FormatBytes(reused)}",
                     $"Files {complete}/{fileCount} | Chunks {chunks}/{chunkCount} | Active {inFlight}/{Config.MaxDownloads}",
@@ -1055,6 +1056,8 @@ namespace DepotDownloader
             var networkSeconds = downloadCounter.networkSeconds;
             var averageNetwork = networkSeconds > 0 ? FormatBytes(downloadCounter.totalBytesCompressed / networkSeconds) + "/s" : "--";
             var averageWrite = networkSeconds > 0 ? FormatBytes(downloadCounter.totalBytesUncompressed / networkSeconds) + "/s" : "--";
+            Console.WriteLine("Total downloaded: {0} bytes ({1} bytes uncompressed) from {2} depots",
+                downloadCounter.totalBytesCompressed, downloadCounter.totalBytesUncompressed, depots.Count);
             Console.WriteLine("Download summary");
             Console.WriteLine("  Depots: {0} | Files completed: {1} | Chunks downloaded: {2}", depots.Count, downloadCounter.totalFiles, downloadCounter.totalChunks);
             Console.WriteLine("  CDN payload: {0} | Written: {1} | Reused: {2} | Planned install: {3}",
@@ -1336,7 +1339,7 @@ namespace DepotDownloader
                 await Parallel.ForEachAsync(files, parallelOptions, async (file, cancellationToken) =>
                 {
                     await Task.Yield();
-                    var complete = DownloadSteam3AsyncDepotFile(cts, downloadCounter, depotFilesData, previousFiles, file, networkChunkQueue);
+                    var complete = DownloadSteam3AsyncDepotFile(cts, downloadCounter, depotFilesData, previousFiles, file, networkChunkQueue, !display.Interactive);
                     progress.Prepared(complete);
                 });
 
@@ -1403,7 +1406,7 @@ namespace DepotDownloader
             DepotFilesData depotFilesData,
             Dictionary<string, DepotManifest.FileData> previousFiles,
             DepotManifest.FileData file,
-            ConcurrentQueue<(FileStreamData, DepotManifest.FileData, DepotManifest.ChunkData)> networkChunkQueue)
+            ConcurrentQueue<(FileStreamData, DepotManifest.FileData, DepotManifest.ChunkData)> networkChunkQueue, bool logPreparation)
         {
             cts.Token.ThrowIfCancellationRequested();
 
@@ -1426,7 +1429,8 @@ namespace DepotDownloader
             var fileDidExist = fi.Exists;
             if (!fileDidExist)
             {
-                Console.WriteLine("Pre-allocating {0}", fileFinalPath);
+                if (logPreparation)
+                    Console.WriteLine("Pre-allocating {0}", fileFinalPath);
 
                 // create new file. need all chunks
                 using var fs = File.Create(fileFinalPath);
@@ -1452,7 +1456,7 @@ namespace DepotDownloader
                     if (Config.VerifyAll || !hashMatches)
                     {
                         // we have a version of this file, but it doesn't fully match what we want
-                        if (Config.VerifyAll)
+                        if (Config.VerifyAll && logPreparation)
                         {
                             Console.WriteLine("Validating {0}", fileFinalPath);
                         }
@@ -1548,7 +1552,8 @@ namespace DepotDownloader
                         }
                     }
 
-                    Console.WriteLine("Validating {0}", fileFinalPath);
+                    if (logPreparation)
+                        Console.WriteLine("Validating {0}", fileFinalPath);
                     neededChunks = Util.ValidateSteam3FileChecksums(fs, [.. file.Chunks.OrderBy(x => x.Offset)]);
                 }
 
