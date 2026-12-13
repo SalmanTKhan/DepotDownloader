@@ -150,6 +150,68 @@ Require(dashboard.End("Failed").Phase == "Failed" && dashboard.End("Completed").
 var nextDepot = Apply(dashboard, """{"type":"depot_started","depotId":372002,"manifestId":"123","directory":"other","totalBytes":10}""");
 Require(nextDepot.Samples.Count == 0 && nextDepot.Retries == 0 && !nextDepot.HasSummary, "new depot clears scoped metrics");
 Console.WriteLine("PASS: dashboard phase transitions, progress, retries, bounded chart history and final summary");
+// Persistence contract: no Steam or GUI dependencies and no real workspace writes.
+var workspaceDir = Path.Combine(Path.GetTempPath(), "DepotDownloader.Gui.Tests-" + Guid.NewGuid().ToString("N"));
+try
+{
+    var originalRequest = Request(1) with { Login = LoginMode.Account, Username = "test-account", RememberSession = true };
+    var profile = new SavedProfile(Guid.NewGuid(), "Historical manifest", originalRequest);
+    var pending = QueueJob.Create(profile.Name, originalRequest);
+    var running = QueueJob.Create("Interrupted job", Request(2)) with { Status = QueueStatus.Running, StartedUtc = DateTimeOffset.UtcNow };
+    var completed = QueueJob.Create("Finished job", Request(3)) with
+    {
+        Status = QueueStatus.Completed, FinishedUtc = DateTimeOffset.UtcNow, WrittenBytes = 12, ReusedBytes = 34, ElapsedSeconds = 5
+    };
+    var state = new WorkspaceState
+    {
+        PreferredCliPath = cli, DefaultWorkers = 16, Profiles = [profile], Jobs = [pending, running, completed]
+    };
+
+    using (var store = new WorkspaceStore(workspaceDir))
+    {
+        Require(store.Load().Jobs.Length == 0, "new workspace");
+        store.Save(state);
+        var read = store.Load();
+        Require(read.DefaultWorkers == 16 && read.PreferredCliPath == cli && read.Profiles.Single().Request == originalRequest,
+            "settings/profile round trip");
+        Require(read.Jobs.Select(j => j.Id).SequenceEqual(state.Jobs.Select(j => j.Id)), "queue order round trip");
+        Require(read.Jobs[0].Request.ManifestId == 1475582979936908023UL && read.Jobs[2].WrittenBytes == 12,
+            "manifest and history round trip");
+        var updated = read with { Profiles = [profile with { Request = originalRequest with { ManifestId = 99UL } }] };
+        Require(updated.Jobs[0].Request.ManifestId == originalRequest.ManifestId, "queued snapshot independent of profile edits");
+        var recovered = updated.RecoverInterrupted();
+        Require(recovered.Jobs[0].Status == QueueStatus.Pending && recovered.Jobs[1].Status == QueueStatus.Interrupted &&
+            recovered.Jobs[2].Status == QueueStatus.Completed, "restart recovery");
+        var retry = QueueJob.Create(running.Name, running.Request);
+        Require(retry.Id != running.Id && retry.Status == QueueStatus.Pending && retry.Request == running.Request, "retry is a new attempt");
+        var next = recovered.ReplaceJob(pending with { Status = QueueStatus.Completed });
+        Require(next.Jobs[0].Status == QueueStatus.Completed && next.Jobs[1].Status == QueueStatus.Interrupted,
+            "job result updates only one record");
+        store.Save(recovered with { Jobs = [.. recovered.Jobs, retry] });
+        Require(!File.Exists(Path.Combine(workspaceDir, "workspace.json.tmp")), "temporary file cleaned");
+    }
+    using (var reopened = new WorkspaceStore(workspaceDir))
+    {
+        Require(reopened.Load().Jobs.Length == 4 && reopened.Load().Jobs[1].Status == QueueStatus.Interrupted,
+            "persistent history and recovery");
+    }
+    var file = Path.Combine(workspaceDir, "workspace.json");
+    var json = File.ReadAllText(file);
+    Require(!json.Contains("\"Password\"", StringComparison.OrdinalIgnoreCase) &&
+        !json.Contains("\"RefreshToken\"", StringComparison.OrdinalIgnoreCase) &&
+        !json.Contains("\"GuardCode\"", StringComparison.OrdinalIgnoreCase), "no credential fields");
+    File.WriteAllText(file, "{\"Version\":999}");
+    using var invalid = new WorkspaceStore(workspaceDir);
+    var rejectedWorkspace = false;
+    try { invalid.Load(); }
+    catch (InvalidDataException) { rejectedWorkspace = true; }
+    Require(rejectedWorkspace && File.ReadAllText(file) == "{\"Version\":999}", "unsupported workspace not overwritten");
+}
+finally
+{
+    if (Directory.Exists(workspaceDir)) Directory.Delete(workspaceDir, recursive: true);
+}
+Console.WriteLine("PASS: persistent profiles, settings, queue snapshots, interrupted recovery and history");
 Console.WriteLine("GUI process smoke: PASS");
 return 0;
 

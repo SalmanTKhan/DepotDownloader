@@ -241,18 +241,96 @@
                    ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
         </Grid>
       </TabItem>
+      <TabItem Header="Queue and history">
+        <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="12" RowSpacing="10">
+          <StackPanel Spacing="4">
+            <TextBlock Text="Download queue" Classes="section"/>
+            <TextBlock Text="{Binding QueueOverview}"/>
+            <TextBlock Text="Run queue processes pending jobs in order and stops on the first failure or cancellation. Jobs never start automatically when the app opens."
+                       TextWrapping="Wrap" Classes="caption"/>
+            <TextBlock Text="Different manifests targeting the same directory may overwrite or remove existing content. Use separate directories to preserve versions."
+                       TextWrapping="Wrap" Classes="caption"/>
+          </StackPanel>
+          <WrapPanel Grid.Row="1" Orientation="Horizontal">
+            <Button Content="Add current configuration" Click="EnqueueCurrent" IsEnabled="{Binding CanManageWorkspace}" Margin="0,0,8,4"/>
+            <Button Content="Run queue" Classes="accent" Click="RunQueue" IsEnabled="{Binding CanRunQueue}" Margin="0,0,8,4"/>
+            <Button Content="Move up" Click="MoveJobUp" IsEnabled="{Binding CanMoveJob}" Margin="0,0,8,4"/>
+            <Button Content="Move down" Click="MoveJobDown" IsEnabled="{Binding CanMoveJob}" Margin="0,0,8,4"/>
+          </WrapPanel>
+          <ListBox Grid.Row="2" ItemsSource="{Binding Jobs}" SelectedItem="{Binding SelectedJob, Mode=TwoWay}"
+                   HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="local:QueueJob">
+                <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="3" Margin="6">
+                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                  <TextBlock Grid.Column="1" Text="{Binding Status}" FontWeight="SemiBold"/>
+                  <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Target}" Classes="caption" TextWrapping="Wrap"/>
+                  <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{Binding Destination}" Classes="caption" TextWrapping="Wrap"/>
+                  <TextBlock Grid.Row="3" Text="{Binding ResultText}" TextWrapping="Wrap"/>
+                  <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding FinishedText}" Classes="caption"/>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <WrapPanel Grid.Row="3" Orientation="Horizontal">
+            <Button Content="Load configuration" Click="LoadJob" IsEnabled="{Binding CanUseJob}" Margin="0,0,8,4"/>
+            <Button Content="Retry selected" Click="RetryJob" IsEnabled="{Binding CanRetryJob}" Margin="0,0,8,4"/>
+            <Button Content="Remove record" Click="RemoveJob" IsEnabled="{Binding CanRemoveJob}" Margin="0,0,8,4"/>
+            <Button Content="Clear finished history" Click="ClearHistory" IsEnabled="{Binding CanManageWorkspace}" Margin="0,0,8,4"/>
+          </WrapPanel>
+        </Grid>
+      </TabItem>
+      <TabItem Header="Profiles and settings">
+        <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="12" RowSpacing="10">
+          <StackPanel Spacing="4">
+            <TextBlock Text="Saved download profiles" Classes="section"/>
+            <TextBlock Text="Save the current configuration under a name, then load or queue it later. Updating a profile does not modify existing queue entries."
+                       TextWrapping="Wrap" Classes="caption"/>
+            <TextBlock Text="{Binding WorkspaceMessage}" TextWrapping="Wrap" Classes="caption"/>
+          </StackPanel>
+          <StackPanel Grid.Row="1" Spacing="8" IsEnabled="{Binding CanManageWorkspace}">
+            <TextBox Text="{Binding ProfileName, Mode=TwoWay}" Watermark="Profile name"/>
+            <WrapPanel Orientation="Horizontal">
+              <Button Content="Save new profile" Classes="accent" Click="SaveProfile" Margin="0,0,8,4"/>
+              <Button Content="Update selected" Click="UpdateProfile" IsEnabled="{Binding CanUseProfile}" Margin="0,0,8,4"/>
+            </WrapPanel>
+          </StackPanel>
+          <ListBox Grid.Row="2" ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile, Mode=TwoWay}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="local:SavedProfile">
+                <StackPanel Spacing="3" Margin="6">
+                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                  <TextBlock Text="{Binding Request.AppId, StringFormat='App {0}'}" Classes="caption"/>
+                  <TextBlock Text="{Binding Request.Directory}" TextWrapping="Wrap" Classes="caption"/>
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <StackPanel Grid.Row="3" Spacing="8">
+            <WrapPanel Orientation="Horizontal">
+              <Button Content="Load profile" Click="LoadProfile" IsEnabled="{Binding CanUseProfile}" Margin="0,0,8,4"/>
+              <Button Content="Add to queue" Click="EnqueueProfile" IsEnabled="{Binding CanUseProfile}" Margin="0,0,8,4"/>
+              <Button Content="Duplicate" Click="DuplicateProfile" IsEnabled="{Binding CanUseProfile}" Margin="0,0,8,4"/>
+              <Button Content="Remove profile" Click="RemoveProfile" IsEnabled="{Binding CanUseProfile}" Margin="0,0,8,4"/>
+            </WrapPanel>
+            <Button Content="Save current CLI path and worker count as defaults" Click="SaveSettings" IsEnabled="{Binding CanManageWorkspace}"/>
+            <TextBlock Text="Profiles store paths, IDs, options and the account name, never passwords, Steam Guard codes, tokens or QR challenges."
+                       TextWrapping="Wrap" Classes="caption"/>
+          </StackPanel>
+        </Grid>
+      </TabItem>
     </TabControl>
     <Border Grid.Row="2" Padding="20,12" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
       <StackPanel Spacing="7">
         <TextBlock Text="{Binding Status}" FontWeight="SemiBold" TextWrapping="Wrap"/>
         <ProgressBar Minimum="0" Maximum="100" Value="{Binding Percent}" IsIndeterminate="{Binding Indeterminate}" Height="5"/>
         <WrapPanel Orientation="Horizontal">
-          <Button Content="Start download / resume" Classes="accent" IsEnabled="{Binding CanEdit}" Click="StartDownload" Margin="0,0,8,4"/>
-          <Button Content="Query build" IsEnabled="{Binding CanEdit}" Click="QueryBuild" Margin="0,0,8,4"/>
+          <Button Content="Start download / resume" Classes="accent" IsEnabled="{Binding CanStart}" Click="StartDownload" Margin="0,0,8,4"/>
+          <Button Content="Query build" IsEnabled="{Binding CanStart}" Click="QueryBuild" Margin="0,0,8,4"/>
           <Button Content="Cancel" IsEnabled="{Binding CanCancel}" Click="CancelDownload" Margin="0,0,8,4"/>
           <Button Content="Force stop" IsEnabled="{Binding CanForceStop}" Click="ForceStop" Margin="0,0,8,4"/>
         </WrapPanel>
-        <TextBlock Text="GUI-04 · Cancel then restart the same job to resume. Force stop may require revalidation." Classes="caption" TextWrapping="Wrap"/>
+        <TextBlock Text="GUI-05 · Queue and profiles are saved locally. Cancel stops the current job and queue progression." Classes="caption" TextWrapping="Wrap"/>
       </StackPanel>
     </Border>
   </Grid>

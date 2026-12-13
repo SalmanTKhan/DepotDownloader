@@ -1,4 +1,4 @@
-# Optional desktop frontend (GUI-04)
+# Optional desktop frontend (GUI-05)
 
 The Avalonia desktop preview targets .NET 10 and pins Avalonia 11.3.23 and QRCoder 1.9.0. It
 is a separate executable using the CLI's [frontend protocol](frontend-protocol.md).
@@ -99,3 +99,44 @@ Cancel and restart with the same arguments and directory to resume. This is not
 an in-process pause; Steam authentication and revalidation may be required.
 The headless harness now also replays preparation, progress, retries, completion,
 summary, stale preparation and new-depot transitions without Steam or Avalonia.
+
+## Profiles, queue and history
+
+Use Configuration to set an app, depot, manifest and destination. In Profiles and
+settings, save that configuration under a name. Load, update, duplicate, remove
+or queue profiles; a queued request is a separate immutable snapshot. Save current
+CLI path and worker count as defaults explicitly if desired.
+
+Queue and history can add the current form, reorder pending jobs, run them
+sequentially, load a recorded configuration, retry unsuccessful attempts, remove
+records or clear finished history. Start download / resume runs just the current
+form and records its outcome too; build queries are not recorded as downloads.
+Run queue must be clicked explicitly, including after restarting the GUI. It
+stops on failure or cancellation; the remaining jobs stay pending. Retry appends
+a new attempt without deleting the old one. Jobs that were Running when the GUI
+last exited are recovered as Interrupted, never automatically relaunched. A job
+without an explicit manifest requests the latest applicable manifest at execution
+and may resolve a different version on retry.
+
+Different manifests in the same directory can modify or remove existing content.
+Review destination paths before running the queue. Removing a profile or history
+record never deletes downloaded files. Resume means starting the job again and
+allowing the CLI to revalidate; no simultaneous downloads or true pause are added.
+
+State is stored in workspace.json under the OS local application-data directory
+(Windows: %LOCALAPPDATA%\DepotDownloader\Desktop). It stores IDs, paths, options,
+account names, timestamps and download summaries, but no passwords, tokens,
+Steam Guard responses or QR challenges. A workspace.lock file is held exclusively
+while the GUI runs; it prevents competing desktop instances from writing this
+workspace, not external CLI jobs. Do not run the CLI independently against the
+same account store or destination while a GUI job is active. Save uses a flushed
+temporary file followed by replacement. If the workspace cannot be loaded,
+download starts are disabled; a corrupted or unsupported workspace is not silently
+overwritten. Back up the file before repairing or renaming it with all GUI
+instances closed.
+
+The offline harness also checks profile/settings round trips, 64-bit manifests,
+queue order and snapshot isolation, interrupted-job recovery, retry history and
+rejection of unsupported workspace versions. Manual verification: create and load
+a profile, queue two accessible downloads into separate directories, reorder them,
+run the queue, cancel one, restart the GUI, confirm persistence and explicitly retry.
