@@ -33,8 +33,9 @@ update may require revalidation. There is no true pause command in v1.
 
 Never pass a password or Steam Guard code via arguments, persist it in job profiles,
 or record response commands. QR challenge URLs are short-lived authentication
-material: display as a QR code locally, do not log or share them. Account tokens
-remain under the existing CLI account-store policy; they are not protocol fields.
+material: display as a QR code locally, do not log or share them. Account tokens are not protocol fields. Frontend jobs only persist newly
+acquired tokens and guard data when -remember-password is present; this does
+not erase existing credentials. Normal CLI persistence remains unchanged.
 JSON mode rejects -debug, -password/-pass, -branchpassword/-betapassword,
 -pubfile and -ugc in v1. Normal CLI modes are unaffected.
 
@@ -48,6 +49,7 @@ JSON mode rejects -debug, -password/-pass, -branchpassword/-betapassword,
 | mobile_confirmation | none; user approves in Steam mobile app |
 | qr_challenge | url; replaces previous challenge |
 | authenticated | accountName (nullable for anonymous sessions) |
+| auth_failed | reason (token_rejected, service_unavailable, authentication_failed) |
 | app_started / app_completed / app_failed | appId |
 | build | appId, branch, found; buildId, name, updatedUtc when available |
 | depot_manifest | depotId, manifestId, directory |
