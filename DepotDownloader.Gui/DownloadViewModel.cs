@@ -3,6 +3,8 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Avalonia.Threading;
+using Avalonia.Media.Imaging;
+using QRCoder;
 
 namespace DepotDownloader.Gui;
 
@@ -30,6 +32,17 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
     private string maxDownloads = "8";
     private bool validate;
     private bool manifestOnly;
+    private int loginModeIndex;
+    private string username = "";
+    private bool rememberSession;
+    private string authMessage = "";
+    private string promptMessage = "";
+    private string promptKind = "";
+    private long? pendingPrompt;
+    private bool sendingResponse;
+    private Bitmap? qrImage;
+    private bool authenticated;
+    private bool suppressAuthDiagnostics;
 
     public DownloadViewModel()
     {
@@ -48,6 +61,39 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
     public string MaxDownloads { get => maxDownloads; set => Set(ref maxDownloads, value ?? ""); }
     public bool Validate { get => validate; set => Set(ref validate, value); }
     public bool ManifestOnly { get => manifestOnly; set => Set(ref manifestOnly, value); }
+    public int LoginModeIndex
+    {
+        get => loginModeIndex;
+        set
+        {
+            if (!Set(ref loginModeIndex, value)) return;
+            Notify(nameof(ShowUsername));
+            Notify(nameof(ShowRememberSession));
+        }
+    }
+    public bool ShowUsername => LoginModeIndex == 1;
+    public bool ShowRememberSession => LoginModeIndex is 1 or 2;
+    public string Username { get => username; set => Set(ref username, value ?? ""); }
+    public bool RememberSession { get => rememberSession; set => Set(ref rememberSession, value); }
+    public string AuthMessage { get => authMessage; private set { if (Set(ref authMessage, value)) Notify(nameof(ShowAuthMessage)); } }
+    public bool ShowAuthMessage => !string.IsNullOrEmpty(AuthMessage);
+    public string PromptMessage { get => promptMessage; private set => Set(ref promptMessage, value); }
+    public bool HasPrompt => pendingPrompt.HasValue;
+    public bool CanRespond => IsBusy && HasPrompt && !sendingResponse && !cancelRequested;
+    public Bitmap? QrImage
+    {
+        get => qrImage;
+        private set
+        {
+            var previous = qrImage;
+            if (!Set(ref qrImage, value)) return;
+            Notify(nameof(HasQr));
+            previous?.Dispose();
+        }
+    }
+    public bool HasQr => QrImage != null;
+    // The view clears its masked text box whenever the prompt changes.
+    public event EventHandler? ClearSecretInput;
     public string Status { get => status; private set => Set(ref status, value); }
     public string ProgressText { get => progressText; private set => Set(ref progressText, value); }
     public string LogText { get => logText; private set => Set(ref logText, value); }
@@ -87,6 +133,8 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
             logDirty = true;
         }
         RefreshLog();
+        ResetAuthentication();
+        suppressAuthDiagnostics = request.Login != LoginMode.Anonymous;
         cancelRequested = false;
         forceStopped = false;
         IsBusy = true;
@@ -105,7 +153,8 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
             {
                 "completed" => listBuilds ? "Build query completed." : request.ManifestOnly ? "Manifest query completed." : "Download completed.",
                 "cancelled" => "Cancelled. Start the same download to resume.",
-                _ => $"Download failed (exit code {result.ExitCode}). See diagnostics."
+                _ => Status.StartsWith("Steam rejected", StringComparison.Ordinal) ? Status :
+                    $"Download failed (exit code {result.ExitCode}). See diagnostics."
             };
             if (result.ExitCode == 0)
                 Percent = 100;
@@ -118,6 +167,7 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
         }
         finally
         {
+            ResetAuthentication();
             logTimer.Stop();
             RefreshLog();
             Indeterminate = false;
@@ -130,6 +180,7 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
     {
         if (!CanCancel) return;
         cancelRequested = true;
+        ResetAuthentication();
         RaiseAvailability();
         Status = "Cancellation requested. Waiting for the downloader to stop...";
         if (!await downloader.CancelAsync() && IsBusy)
@@ -162,9 +213,16 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
             !cli.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Select DepotDownloader.exe or DepotDownloader.dll.");
 
-        // Build queries use only app and branch, even when a download form is filled.
+        if (LoginModeIndex is < 0 or > 2)
+            throw new ArgumentException("Select a Steam sign-in method.");
+        var login = (LoginMode)LoginModeIndex;
+        var account = Username.Trim();
+        if (login == LoginMode.Account && (string.IsNullOrWhiteSpace(account) || account.StartsWith('-') || account.Any(char.IsWhiteSpace) || account.Any(char.IsControl)))
+            throw new ArgumentException("Enter a valid Steam account name (not your display name).");
+
+        // Build queries use only app and branch plus authentication, even when a download form is filled.
         if (listBuilds)
-            return new DownloadRequest(cli, app, null, null, "", selectedBranch, 8, false, false, true);
+            return new DownloadRequest(cli, app, null, null, "", selectedBranch, 8, false, false, true, login, account, RememberSession);
 
         uint? depot = null;
         if (!string.IsNullOrWhiteSpace(DepotId))
@@ -193,7 +251,7 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
         var destination = Path.GetFullPath(Directory.Trim());
         if (File.Exists(destination))
             throw new ArgumentException("The installation directory points to a file.");
-        return new DownloadRequest(cli, app, depot, manifest, destination, selectedBranch, workers, Validate, ManifestOnly, false);
+        return new DownloadRequest(cli, app, depot, manifest, destination, selectedBranch, workers, Validate, ManifestOnly, false, login, account, RememberSession);
     }
 
     private void HandleEvent(JsonElement item)
@@ -209,16 +267,35 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
                 Status = "Connected to frontend protocol v1.";
                 break;
             case "auth_started":
-                Status = "Connecting anonymously to Steam...";
+                Status = "Connecting to Steam...";
+                AuthMessage = LoginModeIndex == 0 ? "Connecting anonymously..." : "Waiting for Steam authentication...";
                 break;
             case "authenticated":
+                ResetAuthentication();
+                authenticated = true;
+                Volatile.Write(ref suppressAuthDiagnostics, false);
                 Status = "Connected to Steam.";
                 break;
+            case "auth_failed":
+                ResetAuthentication();
+                AuthMessage = item.TryGetProperty("reason", out var reason) && reason.GetString() == "token_rejected"
+                    ? "Steam rejected the remembered session. Start again with Remember session off, or choose QR login."
+                    : "Steam authentication failed.";
+                // Keep the safe, structured explanation in the status, not raw logs.
+                Status = AuthMessage;
+                break;
             case "prompt":
+                if (authenticated) break;
+                ShowPrompt(item);
+                break;
             case "qr_challenge":
+                if (authenticated) break;
+                ClearPrompt();
+                ShowQr(item.GetProperty("url").GetString() ?? "");
+                break;
             case "mobile_confirmation":
-                // GUI-03 owns authentication UI. Never display or log raw challenge URLs.
-                _ = CancelUnsupportedAuthenticationAsync();
+                if (authenticated) break;
+                AuthMessage = "Approve this sign-in in the Steam Mobile app, or wait for a Steam Guard prompt.";
                 break;
             case "app_started":
                 Status = $"Resolving app {item.GetProperty("appId").GetUInt32()}...";
@@ -268,10 +345,90 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
         }
     }
 
-    private async Task CancelUnsupportedAuthenticationAsync()
+    private void ShowPrompt(JsonElement item)
     {
-        AddDiagnostic("This version supports anonymous jobs only. Steam sign-in UI is planned for GUI-03.");
-        await CancelAsync();
+        var kind = item.GetProperty("kind").GetString();
+        if (kind is not ("password" or "device_code" or "email_code"))
+            throw new InvalidDataException("Unsupported Steam authentication prompt.");
+        QrImage = null;
+        ClearPrompt();
+        promptKind = kind;
+        pendingPrompt = item.GetProperty("requestId").GetInt64();
+        var message = kind switch
+        {
+            "password" => "Enter your Steam account password.",
+            "device_code" => "Enter the code from your Steam Guard authenticator.",
+            _ => "Enter the Steam Guard code sent to your email."
+        };
+        PromptMessage = item.TryGetProperty("previousIncorrect", out var previous) && previous.GetBoolean()
+            ? "The previous code was incorrect. " + message : message;
+        AuthMessage = "Steam sign-in requires your input.";
+        Notify(nameof(HasPrompt));
+        Notify(nameof(CanRespond));
+    }
+
+    private void ShowQr(string url)
+    {
+        // The challenge is sensitive and ephemeral; never expose it in text or logs.
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+            url.Length > 4096)
+            throw new InvalidDataException("Invalid Steam QR challenge.");
+        using var generator = new QRCodeGenerator();
+        using var data = generator.CreateQrCode(url, QRCodeGenerator.ECCLevel.M);
+        using var renderer = new PngByteQRCode(data);
+        using var stream = new MemoryStream(renderer.GetGraphic(8));
+        QrImage = new Bitmap(stream);
+        AuthMessage = "Scan the QR code with the Steam Mobile app and approve sign-in. The code refreshes automatically.";
+    }
+
+    public async Task RespondAsync(string value)
+    {
+        if (!CanRespond || pendingPrompt is not long id) return;
+        if (promptKind != "password") value = value.Trim();
+        if (string.IsNullOrEmpty(value))
+        {
+            AuthMessage = "Enter the requested password or code.";
+            return;
+        }
+        sendingResponse = true;
+        Notify(nameof(CanRespond));
+        ClearSecretInput?.Invoke(this, EventArgs.Empty);
+        try
+        {
+            var sent = await downloader.RespondAsync(id, value);
+            // A newer prompt may have arrived before the pipe write completes.
+            if (pendingPrompt != id) return;
+            if (sent)
+            {
+                ClearPrompt();
+                AuthMessage = "Waiting for Steam to verify your sign-in...";
+            }
+            else
+                AuthMessage = "Could not submit the response. Retry or cancel this job.";
+        }
+        finally
+        {
+            sendingResponse = false;
+            Notify(nameof(CanRespond));
+        }
+    }
+
+    private void ClearPrompt()
+    {
+        pendingPrompt = null;
+        promptKind = "";
+        PromptMessage = "";
+        ClearSecretInput?.Invoke(this, EventArgs.Empty);
+        Notify(nameof(HasPrompt));
+        Notify(nameof(CanRespond));
+    }
+
+    private void ResetAuthentication()
+    {
+        ClearPrompt();
+        QrImage = null;
+        AuthMessage = "";
+        authenticated = false;
     }
 
     private void SetProgress(JsonElement item, string doneKey, string totalKey)
@@ -297,6 +454,9 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
 
     private void AddDiagnostic(string line)
     {
+        // During account authentication, third-party diagnostics can contain sensitive
+        // values. Only locally generated authentication messages are shown separately.
+        if (Volatile.Read(ref suppressAuthDiagnostics)) return;
         lock (logGate)
         {
             if (diagnostics.Count >= 250) diagnostics.Dequeue();
@@ -325,9 +485,11 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
         return true;
     }
 
+    private void Notify(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+
     private void RaiseAvailability()
     {
-        foreach (var name in new[] { nameof(CanEdit), nameof(CanCancel), nameof(CanForceStop) })
+        foreach (var name in new[] { nameof(CanEdit), nameof(CanCancel), nameof(CanForceStop), nameof(CanRespond) })
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }
 }
