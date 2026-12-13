@@ -146,9 +146,11 @@ Parameter               | Description
 `-max-downloads <#>`    | maximum number of chunks to download concurrently. (default: 8).
 `-progress-interval <#>` | seconds between live progress reports (default: 5; 0 disables periodic reports). Reports preparation, depot/app completion, transfer rates, ETA, elapsed time, reused bytes, file/chunk counts, retries and active file progress.
 `-plain-progress`       | force periodic plain-text reports instead of the in-place ANSI progress panel. Redirected output, unsupported terminals and debug mode automatically use plain text.
+`-use-lancache`         | forces downloads over the local network via a Lancache instance.
 
 Live rates use a rolling approximately 15-second window (at least one reporting interval); ETA is unavailable when no new chunks complete in the latest interval. CDN throughput measures completed compressed chunk payloads, not wire traffic; write throughput measures uncompressed chunk bytes, not physical disk I/O. The final summary includes reused bytes, elapsed time, average throughput over chunk-transfer time and sampled peak throughput. Retry counts include CDN authentication retries; error counts exclude normal authentication challenges but include timeouts.
-`-use-lancache`         | forces downloads over the local network via a Lancache instance.
+
+Interactive mode replaces per-file preparation messages with an aggregate preparation panel while retaining completion and error logs.
 
 #### Other
 
