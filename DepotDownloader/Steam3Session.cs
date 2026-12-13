@@ -518,22 +518,21 @@ namespace DepotDownloader
                         logonDetails.Password = null;
                         logonDetails.AccessToken = result.RefreshToken;
 
-                        if (result.NewGuardData != null)
+                        // Keep legacy CLI persistence behavior; frontend jobs persist newly
+                        // acquired credentials only when the user explicitly opts in.
+                        if (!FrontendProtocol.Enabled || ContentDownloader.Config.RememberPassword)
                         {
-                            AccountSettingsStore.Instance.GuardData[result.AccountName] = result.NewGuardData;
+                            if (result.NewGuardData != null)
+                                AccountSettingsStore.Instance.GuardData[result.AccountName] = result.NewGuardData;
+                            else
+                                AccountSettingsStore.Instance.GuardData.Remove(result.AccountName);
+
+                            AccountSettingsStore.Instance.LoginTokens[result.AccountName] = result.RefreshToken;
+                            AccountSettingsStore.Save();
 
                             if (ContentDownloader.Config.UseQrCode)
-                            {
                                 Console.WriteLine($"Success! Next time you can login with -username {result.AccountName} -remember-password instead of -qr.");
-                            }
                         }
-                        else
-                        {
-                            AccountSettingsStore.Instance.GuardData.Remove(result.AccountName);
-                        }
-
-                        AccountSettingsStore.Instance.LoginTokens[result.AccountName] = result.RefreshToken;
-                        AccountSettingsStore.Save();
                     }
                     catch (TaskCanceledException)
                     {
@@ -631,6 +630,7 @@ namespace DepotDownloader
                     AccountSettingsStore.Save();
 
                     // TODO: Handle gracefully by falling back to password prompt?
+                    FrontendProtocol.Emit("auth_failed", w => w.WriteString("reason", "token_rejected"));
                     Console.WriteLine($"Access token was rejected ({loggedOn.Result}).");
                     Abort(false);
                     return;
