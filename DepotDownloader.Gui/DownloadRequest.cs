@@ -2,10 +2,10 @@ using System.Globalization;
 
 namespace DepotDownloader.Gui;
 
-internal enum LoginMode { Anonymous, Account, Qr }
+public enum LoginMode { Anonymous, Account, Qr }
 
 // A job contains no password, token, or authentication code. Every argument is a separate token.
-internal sealed record DownloadRequest(
+public sealed record DownloadRequest(
     string CliPath, uint AppId, uint? DepotId, ulong? ManifestId,
     string Directory, string Branch, int MaxDownloads, bool Validate, bool ManifestOnly, bool ListBuilds,
     LoginMode Login = LoginMode.Anonymous, string Username = "", bool RememberSession = false)
