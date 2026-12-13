@@ -95,6 +95,7 @@ namespace DepotDownloader
         {
             while (!bAborted && !waiter())
             {
+                FrontendProtocol.Token.ThrowIfCancellationRequested();
                 lock (steamLock)
                 {
                     submitter();
@@ -107,6 +108,7 @@ namespace DepotDownloader
                     {
                         callbacks.RunWaitCallbacks(TimeSpan.FromSeconds(1));
                     }
+                    FrontendProtocol.Token.ThrowIfCancellationRequested();
                 } while (!bAborted && this.seq == seq && !waiter());
             }
 
@@ -510,7 +512,7 @@ namespace DepotDownloader
                 {
                     try
                     {
-                        var result = await authSession.PollingWaitForResultAsync();
+                        var result = await authSession.PollingWaitForResultAsync(FrontendProtocol.Token);
 
                         logonDetails.Username = result.AccountName;
                         logonDetails.Password = null;
@@ -617,7 +619,9 @@ namespace DepotDownloader
                     do
                     {
                         Console.Write("Please enter your 2 factor auth code from your authenticator app: ");
-                        logonDetails.TwoFactorCode = Console.ReadLine();
+                        logonDetails.TwoFactorCode = FrontendProtocol.Enabled
+                            ? FrontendProtocol.RequestAsync("device_code", "Enter the Steam Guard authenticator code.").GetAwaiter().GetResult()
+                            : Console.ReadLine();
                     } while (string.Empty == logonDetails.TwoFactorCode);
                 }
                 else if (isAccessToken)
@@ -635,7 +639,9 @@ namespace DepotDownloader
                     do
                     {
                         Console.Write("Please enter the authentication code sent to your email address: ");
-                        logonDetails.AuthCode = Console.ReadLine();
+                        logonDetails.AuthCode = FrontendProtocol.Enabled
+                            ? FrontendProtocol.RequestAsync("email_code", "Enter the Steam Guard email code.").GetAwaiter().GetResult()
+                            : Console.ReadLine();
                     } while (string.Empty == logonDetails.AuthCode);
                 }
 
@@ -674,6 +680,7 @@ namespace DepotDownloader
 
             this.seq++;
             IsLoggedOn = true;
+            FrontendProtocol.Emit("authenticated", w => w.WriteString("accountName", logonDetails.Username));
 
             if (ContentDownloader.Config.CellID == 0)
             {
@@ -706,6 +713,11 @@ namespace DepotDownloader
 
         private static void DisplayQrCode(string challengeUrl)
         {
+            if (FrontendProtocol.Enabled)
+            {
+                FrontendProtocol.Emit("qr_challenge", w => w.WriteString("url", challengeUrl));
+                return;
+            }
             // Encode the link as a QR code
             using var qrGenerator = new QRCodeGenerator();
             var qrCodeData = qrGenerator.CreateQrCode(challengeUrl, QRCodeGenerator.ECCLevel.L);
