@@ -150,7 +150,9 @@ Parameter               | Description
 
 Live rates use a rolling approximately 15-second window (at least one reporting interval); ETA is unavailable when no new chunks complete in the latest interval. CDN throughput measures completed compressed chunk payloads, not wire traffic; write throughput measures uncompressed chunk bytes, not physical disk I/O. The final summary includes reused bytes, elapsed time, average throughput over chunk-transfer time and sampled peak throughput. Retry counts include CDN authentication retries; error counts exclude normal authentication challenges but include timeouts.
 
-Interactive mode replaces per-file preparation messages with an aggregate preparation panel while retaining completion and error logs.
+Interactive mode replaces per-file preparation messages with an aggregate preparation panel while retaining completion and fatal error logs. Preparation shows logical file bytes processed, actual checksum bytes read, read rate, fully classified file counts, confirmed reusable bytes, known download bytes and undecided bytes. Preparation ETA is approximate: allocation and staging work have different costs, and no ETA is shown when progress stops or all bytes have been classified but files are still being finalized. The final summary includes preparation duration and checksum work.
+
+HTTP failures are counted by status code. Interactive mode displays the latest retry and the number of workers in backoff; repeated recoverable HTTP 503 and 429 messages are compacted after the first occurrence per depot. Plain-text and debug modes retain detailed retry messages. Retry timing, authorization and checksum verification are unchanged.
 
 #### Other
 
