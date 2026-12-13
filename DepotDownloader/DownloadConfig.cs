@@ -24,6 +24,7 @@ namespace DepotDownloader
         public bool VerifyAll { get; set; }
 
         public int MaxDownloads { get; set; }
+        public int ProgressIntervalSeconds { get; set; } = 5;
 
         public bool RememberPassword { get; set; }
 
