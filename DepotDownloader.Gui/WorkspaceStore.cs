@@ -3,13 +3,13 @@ using System.Text.Json.Serialization;
 
 namespace DepotDownloader.Gui;
 
-internal enum QueueStatus { Pending, Running, Completed, Failed, Cancelled, Interrupted }
-internal sealed record SavedProfile(Guid Id, string Name, DownloadRequest Request)
+public enum QueueStatus { Pending, Running, Completed, Failed, Cancelled, Interrupted }
+public sealed record SavedProfile(Guid Id, string Name, DownloadRequest Request)
 {
     public override string ToString() => $"{Name} — App {Request.AppId}";
 }
 
-internal sealed record QueueJob(Guid Id, string Name, DownloadRequest Request, QueueStatus Status,
+public sealed record QueueJob(Guid Id, string Name, DownloadRequest Request, QueueStatus Status,
     DateTimeOffset AddedUtc, DateTimeOffset? StartedUtc = null, DateTimeOffset? FinishedUtc = null,
     string Outcome = "", long? WrittenBytes = null, long? ReusedBytes = null, double? ElapsedSeconds = null)
 {
