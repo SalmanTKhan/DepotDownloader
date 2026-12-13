@@ -355,6 +355,7 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
             case "depot_completed":
                 Status = "Depot completed";
                 // The overall result may still be pending for additional depots.
+                Indeterminate = false;
                 ProgressText = $"Depot {item.GetProperty("depotId").GetUInt32()} completed.";
                 break;
             case "build":
