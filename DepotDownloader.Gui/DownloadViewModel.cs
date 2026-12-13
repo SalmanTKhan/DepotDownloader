@@ -39,13 +39,13 @@ public sealed class DownloadViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public string CliPath { get => cliPath; set => Set(ref cliPath, value); }
-    public string AppId { get => appId; set => Set(ref appId, value); }
-    public string DepotId { get => depotId; set => Set(ref depotId, value); }
-    public string ManifestId { get => manifestId; set => Set(ref manifestId, value); }
-    public string Directory { get => directory; set => Set(ref directory, value); }
-    public string Branch { get => branch; set => Set(ref branch, value); }
-    public string MaxDownloads { get => maxDownloads; set => Set(ref maxDownloads, value); }
+    public string CliPath { get => cliPath; set => Set(ref cliPath, value ?? ""); }
+    public string AppId { get => appId; set => Set(ref appId, value ?? ""); }
+    public string DepotId { get => depotId; set => Set(ref depotId, value ?? ""); }
+    public string ManifestId { get => manifestId; set => Set(ref manifestId, value ?? ""); }
+    public string Directory { get => directory; set => Set(ref directory, value ?? ""); }
+    public string Branch { get => branch; set => Set(ref branch, value ?? ""); }
+    public string MaxDownloads { get => maxDownloads; set => Set(ref maxDownloads, value ?? ""); }
     public bool Validate { get => validate; set => Set(ref validate, value); }
     public bool ManifestOnly { get => manifestOnly; set => Set(ref manifestOnly, value); }
     public string Status { get => status; private set => Set(ref status, value); }
