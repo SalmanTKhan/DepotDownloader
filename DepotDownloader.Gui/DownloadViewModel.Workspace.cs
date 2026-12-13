@@ -186,7 +186,7 @@ public sealed partial class DownloadViewModel
             return;
         }
         var profile = new SavedProfile(id, name, request);
-        var profiles = replaceSelected ? workspace.Profiles.Select(p => p.Id == id ? profile : p).ToArray() :
+        SavedProfile[] profiles = replaceSelected ? workspace.Profiles.Select(p => p.Id == id ? profile : p).ToArray() :
             [.. workspace.Profiles, profile];
         if (Commit(workspace with { Profiles = profiles }))
         {
